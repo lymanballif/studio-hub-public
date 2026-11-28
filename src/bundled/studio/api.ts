@@ -172,11 +172,17 @@ export class StudioClient {
   schema() {
     return this.request<any>("/api/agent/schema");
   }
-  agentRuns() {
-    return this.request<any[]>("/api/agent-runs");
+  async agentRuns() {
+    const body = await this.request<{ runs?: any[] } | any[]>(
+      "/api/agent-runs",
+    );
+    return Array.isArray(body) ? body : (body.runs ?? []);
   }
-  agentWorkflows() {
-    return this.request<any[]>("/api/agent-runs/workflows");
+  async agentWorkflows() {
+    const body = await this.request<{ workflows?: any[] } | any[]>(
+      "/api/agent-runs/workflows",
+    );
+    return Array.isArray(body) ? body : (body.workflows ?? []);
   }
   startAgentRun(input: unknown) {
     return this.request<any>("/api/agent-runs", {
