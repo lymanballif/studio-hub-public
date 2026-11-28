@@ -12,4 +12,4 @@ echo "Starting studio control plane on http://127.0.0.1:$PORT (demo=$RADISH_DEMO
 cleanup() { kill "$control_plane" 2>/dev/null || true; }
 trap cleanup EXIT INT TERM
 echo "Starting Buzz Studio app"
-exec pnpm dev -- --host 127.0.0.1
+exec pnpm exec vite --force --host 127.0.0.1

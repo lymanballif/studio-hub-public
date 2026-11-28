@@ -458,8 +458,8 @@ export function createApp(options: AppOptions = {}) {
           const url = new URL(origin);
           const host = (req.headers.host ?? "").split(":")[0];
           if (
-            url.hostname !== host ||
-            !["http:", "https:"].includes(url.protocol)
+            !["http:", "https:"].includes(url.protocol) ||
+            (url.hostname !== host && !studioOriginAllowed(origin))
           ) {
             res.status(403).json({ error: "Origin is not permitted" });
             return;
