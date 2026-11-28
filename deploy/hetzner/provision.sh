@@ -49,7 +49,7 @@ services:
     environment:
       STUDIO_EDGE_NETWORK: ${STUDIO_EDGE_NETWORK:-}
 PROBE
-probe_config=$(sudo docker compose -f "$probe_file" config --format json 2>/dev/null || true)
+probe_config=$(sudo docker compose --env-file .env -f "$probe_file" config --format json 2>/dev/null || true)
 rm -f "$probe_file"
 edge_network=$(printf '%s' "$probe_config" | python3 -c 'import json,sys; data=json.load(sys.stdin); print(data["services"]["probe"]["environment"].get("STUDIO_EDGE_NETWORK") or "")' 2>/dev/null || true)
 if [ -n "$edge_network" ]; then
