@@ -15,8 +15,12 @@ fi
 as_root mkdir -p /opt/studio-hub /var/lib/studio-hub/agents
 as_root chmod 755 /opt/studio-hub
 as_root chmod 700 /var/lib/studio-hub/agents
-as_root chown "$(id -u):$(id -g)" /var/lib/studio-hub/agents
-if [ "$(id -u)" -ne 0 ]; then as_root usermod -aG docker "$(id -un)" 2>/dev/null || true; fi
+if [ "$(id -u)" -eq 0 ]; then
+  as_root chown root:root /var/lib/studio-hub/agents
+else
+  as_root chown -R "$(id -u):$(id -g)" /var/lib/studio-hub/agents
+  as_root usermod -aG docker "$(id -un)" 2>/dev/null || true
+fi
 REMOTE
 if [[ ! -f "$root/deploy/hetzner/.env" ]]; then
   echo "Missing deploy/hetzner/.env. Copy .env.example first and set secrets." >&2
