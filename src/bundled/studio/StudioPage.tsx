@@ -1198,6 +1198,13 @@ function Pipeline({
   const active = visible.filter(
     (opportunity) => opportunity.lifecycle === "Active",
   );
+  const requester = person(state, state.currentPersonId);
+  if (requester?.type === "Contractor")
+    return (
+      <div className={styles.stack}>
+        <Notice text="Pipeline records are restricted for contractors, so empty columns and zero values are not meaningful commercial totals." />
+      </div>
+    );
   const today = state.studio.today;
   const overdue = active.filter(
     (opportunity) =>
@@ -1472,6 +1479,18 @@ function Finance({ state }: { state: StudioState }) {
   );
   const issued = invoices.filter((invoice) => invoice.status === "Issued");
   const fallbackCurrency = state.studio.currency;
+  const requester = person(state, state.currentPersonId);
+  const financeAllowed =
+    requester?.active !== false &&
+    requester?.type === "Employee" &&
+    requester?.role === "Partner" &&
+    requester?.financeAccess === true;
+  if (!financeAllowed)
+    return (
+      <div className={styles.stack}>
+        <Notice text="Finance records are restricted by studio permissions, so monetary totals are intentionally hidden rather than shown as zero." />
+      </div>
+    );
   const invoiceCurrency = (invoice: any) =>
     invoice.currency ?? fallbackCurrency;
   const outstanding = currencyAmountSummary(
