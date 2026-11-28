@@ -37,9 +37,7 @@ image_id=$(sudo docker image inspect --format '{{.Id}}' studio-cloud-agent:local
 printf '%s\n' "$image_id" | sudo tee /var/lib/studio-hub/agents/agent-image >/dev/null
 sudo chown "$(id -u):$(id -g)" /var/lib/studio-hub/agents/agent-image
 cd /opt/studio-hub/deploy/hetzner
-edge_network=$(sed -n 's/^STUDIO_EDGE_NETWORK=//p' .env | tail -1)
-if [ -n "$edge_network" ]; then
-  case "$edge_network" in *[!A-Za-z0-9_.-]*|'') echo "STUDIO_EDGE_NETWORK is invalid" >&2; exit 1;; esac
+if sudo docker compose -f compose.yml -f compose.edge.yml config --quiet >/dev/null 2>&1; then
   sudo cp compose.edge.yml compose.override.yml
 else
   sudo rm -f compose.override.yml
