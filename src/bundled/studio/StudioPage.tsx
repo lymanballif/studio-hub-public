@@ -1175,6 +1175,7 @@ function currencyAmountSummary<T>(
     money(amount, currency),
   );
   const unknownDetail = unknown ? `${unknown} with unknown amounts` : undefined;
+  if (!items.length) return { value: money(0, fallbackCurrency) };
   if (!totals.size)
     return { value: "Unknown", detail: unknownDetail ?? "No amounts" };
   if (totals.size === 1) return { value: rendered[0], detail: unknownDetail };
