@@ -227,6 +227,7 @@ export function buzzIdentityActor(
       Array.isArray(tag) && tag.every((part) => typeof part === "string"),
   );
   if (tags.length !== event.tags.length) return null;
+  if (!configuredActors().has(event.pubkey)) return null;
   const candidate = {
     pubkey: event.pubkey,
     created_at: event.created_at,
