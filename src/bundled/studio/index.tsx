@@ -15,7 +15,11 @@ function reply(value: unknown) {
 function canonicalStudioUrl(url: string) {
   const target = import.meta.env.VITE_STUDIO_CONTROL_PLANE_URL;
   const proxied = new URL(url, window.location.href);
-  if (!target || !proxied.pathname.startsWith("/studio-api/"))
+  if (
+    !target ||
+    proxied.origin !== window.location.origin ||
+    !proxied.pathname.startsWith("/studio-api/")
+  )
     return proxied.toString();
   const upstreamPath = `${proxied.pathname.slice("/studio-api".length)}${proxied.search}`;
   return new URL(upstreamPath, target).toString();

@@ -154,10 +154,6 @@ function allowedProxyHosts() {
   return hosts;
 }
 
-function loopbackHost(host: string) {
-  return /^(localhost|127(?:\.\d{1,3}){3}|\[::1\])(:\d+)?$/.test(host);
-}
-
 function actorTarget(request: express.Request, event: {
   pubkey: string;
   created_at: number;
@@ -183,13 +179,7 @@ function actorTarget(request: express.Request, event: {
   )
     return null;
   const host = request.headers.host;
-  const development = process.env.NODE_ENV !== "production";
-  if (
-    url.host !== host &&
-    !(development && loopbackHost(url.host)) &&
-    !allowedProxyHosts().has(url.host)
-  )
-    return null;
+  if (url.host !== host && !allowedProxyHosts().has(url.host)) return null;
   if (!["GET", "HEAD"].includes(request.method)) {
     const payload = event.tags.find((tag) => tag[0] === "payload")?.[1];
     const body = request.body === undefined ? "" : JSON.stringify(request.body);
