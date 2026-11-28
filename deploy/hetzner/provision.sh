@@ -15,8 +15,12 @@ fi
 as_root mkdir -p /opt/studio-hub /var/lib/studio-hub/agents
 as_root chmod 755 /opt/studio-hub
 as_root chmod 700 /var/lib/studio-hub/agents
-as_root chown -R "$(id -u):$(id -g)" /var/lib/studio-hub/agents
-if [ "$(id -u)" -ne 0 ]; then as_root usermod -aG docker "$(id -un)" 2>/dev/null || true; fi
+if [ "$(id -u)" -eq 0 ]; then
+  as_root chown root:root /var/lib/studio-hub/agents
+else
+  as_root chown -R "$(id -u):$(id -g)" /var/lib/studio-hub/agents
+  as_root usermod -aG docker "$(id -un)" 2>/dev/null || true
+fi
 REMOTE
 if [[ ! -f "$root/deploy/hetzner/.env" ]]; then
   echo "Missing deploy/hetzner/.env. Copy .env.example first and set secrets." >&2
@@ -37,6 +41,29 @@ image_id=$(sudo docker image inspect --format '{{.Id}}' studio-cloud-agent:local
 printf '%s\n' "$image_id" | sudo tee /var/lib/studio-hub/agents/agent-image >/dev/null
 sudo chown "$(id -u):$(id -g)" /var/lib/studio-hub/agents/agent-image
 cd /opt/studio-hub/deploy/hetzner
+probe_file=$(mktemp)
+cat >"$probe_file" <<'PROBE'
+services:
+  probe:
+    image: alpine
+    environment:
+      STUDIO_EDGE_NETWORK: ${STUDIO_EDGE_NETWORK:-}
+PROBE
+probe_config=$(sudo docker compose --env-file .env -f "$probe_file" config --format json 2>/dev/null || true)
+rm -f "$probe_file"
+edge_network=$(printf '%s' "$probe_config" | python3 -c 'import json,sys; data=json.load(sys.stdin); print(data["services"]["probe"]["environment"].get("STUDIO_EDGE_NETWORK") or "")' 2>/dev/null || true)
+if [ -n "$edge_network" ]; then
+  if ! sudo docker compose -f compose.yml -f compose.edge.yml config --quiet; then
+    echo "STUDIO_EDGE_NETWORK is set, but the edge Compose configuration is invalid" >&2
+    exit 1
+  fi
+  sudo cp compose.edge.yml compose.override.yml
+elif grep -Eq '^[[:space:]]*(export[[:space:]]+)?STUDIO_EDGE_NETWORK[[:space:]]*=' .env; then
+  echo "STUDIO_EDGE_NETWORK is empty or invalid; remove it for direct port publishing" >&2
+  exit 1
+else
+  sudo rm -f compose.override.yml
+fi
 sudo docker compose up -d --build
 REMOTE
 echo "Deployed. Create the first owner account with:"

@@ -587,6 +587,8 @@ fn bundled_manifests_for(gateway: Option<&gateway::Native>) -> Vec<Manifest> {
             .expect("projects manifest"),
         serde_json::from_str(include_str!("../../../src/bundled/agents/manifest.json"))
             .expect("agents manifest"),
+        serde_json::from_str(include_str!("../../../src/bundled/studio/manifest.json"))
+            .expect("studio manifest"),
         serde_json::from_str(include_str!("../../../src/bundled/watching/manifest.json"))
             .expect("watching manifest"),
         serde_json::from_str(include_str!(
@@ -660,6 +662,7 @@ fn enabled_by_default(id: &str) -> bool {
             | "buzz.inbox"
             | "buzz.repos"
             | "buzz.agents"
+            | "buzz.studio"
             | "buzz.claude-code"
             | "buzz.codex"
             | "buzz.goose"

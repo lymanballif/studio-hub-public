@@ -38,14 +38,16 @@ The first desktop build can take a long time because Rust/Tauri compiles native 
    cp deploy/hetzner/.env.example deploy/hetzner/.env
    ```
 
-   Generate strong random values for passwords and `STUDIO_AUTH_SECRET`. Set `STUDIO_BASE_URL` to the exact HTTPS origin people will use.
+   Generate strong random values for passwords and `STUDIO_AUTH_SECRET`. Set `STUDIO_BASE_URL` and `RELAY_URL` to the exact HTTPS/WSS origins people will use. The checked-in defaults close the relay to members and enable owner-attested hosted agents.
+
+   To use an existing external reverse proxy network instead of publishing ports on the host, create that Docker network first and set `STUDIO_EDGE_NETWORK` to its name. The provisioner then installs `compose.edge.yml` as the Compose override; leave it unset for direct port publishing.
 3. Provision and start the server:
 
    ```sh
    deploy/hetzner/provision.sh user@SERVER_IP
    ```
 
-   This installs Docker when needed, copies the deployment, builds the control-plane image, and starts the control plane, Buzz relay, Postgres, Redis, and object storage.
+   This installs Docker when needed, copies the deployment, builds the control-plane image, and starts the control plane, Buzz relay, Postgres, Redis, and object storage. Point HTTPS reverse-proxy routes at container names `control-plane:4181` and `relay:3000` when using the external-edge mode, or at the published host ports in direct mode.
 4. Create the first owner account:
 
    ```sh
