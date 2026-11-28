@@ -38,6 +38,7 @@ test("shared navigation preserves drafts and history across Solo and header page
     "Messages",
     "Reminders",
     "Agents",
+    "Studio",
     "Workflows",
   ]);
   const sidebar = page.getByRole("complementary", {

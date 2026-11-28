@@ -1514,6 +1514,21 @@ export const test = base.extend({
         });
         return [...agentRecords.get(community).values()];
       }
+      // Hosted presence asks the attested owner for one agent record.
+      if (
+        filter.kinds?.length === 1 &&
+        filter.kinds[0] === 30177 &&
+        filter["#d"]
+      ) {
+        expect(filter).toEqual({
+          authors: [expect.stringMatching(/^[0-9a-f]{64}$/)],
+          kinds: [30177],
+          "#d": [expect.stringMatching(/^[0-9a-f]{64}$/)],
+          limit: 1,
+        });
+        const record = agentRecords.get(community).get(filter["#d"][0]);
+        return record && record.pubkey === filter.authors[0] ? [record] : [];
+      }
       if (filter.kinds?.includes(30175) || filter.kinds?.includes(30177)) {
         expect(filter).toEqual({
           authors: [viewer],
