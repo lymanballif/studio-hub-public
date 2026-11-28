@@ -1470,14 +1470,21 @@ function Finance({ state }: { state: StudioState }) {
     (invoice) => invoice.status !== "Void",
   );
   const issued = invoices.filter((invoice) => invoice.status === "Issued");
-  const outstanding = issued.reduce(
-    (sum, invoice) =>
-      sum + Math.max(0, invoice.amountCents - invoice.paidCents),
-    0,
+  const fallbackCurrency = state.studio.currency;
+  const invoiceCurrency = (invoice: any) =>
+    invoice.currency ?? fallbackCurrency;
+  const outstanding = currencyAmountSummary(
+    issued,
+    invoiceCurrency,
+    (invoice) => Math.max(0, invoice.amountCents - invoice.paidCents),
+    fallbackCurrency,
   );
-  const billed = invoices
-    .filter((invoice) => invoice.status !== "Draft")
-    .reduce((sum, invoice) => sum + invoice.amountCents, 0);
+  const billed = currencyAmountSummary(
+    invoices.filter((invoice) => invoice.status !== "Draft"),
+    invoiceCurrency,
+    (invoice) => invoice.amountCents,
+    fallbackCurrency,
+  );
   const today = new Date(`${state.studio.today}T00:00:00Z`);
   const daysOverdue = (invoice: any) => {
     if (!invoice.dueDate) return 0;
@@ -1488,40 +1495,69 @@ function Finance({ state }: { state: StudioState }) {
     );
   };
   const overdueInvoices = issued.filter((invoice) => daysOverdue(invoice) > 0);
-  const overdueAmount = overdueInvoices.reduce(
-    (sum, invoice) =>
-      sum + Math.max(0, invoice.amountCents - invoice.paidCents),
-    0,
+  const overdueAmount = currencyAmountSummary(
+    overdueInvoices,
+    invoiceCurrency,
+    (invoice) => Math.max(0, invoice.amountCents - invoice.paidCents),
+    fallbackCurrency,
   );
-  const draftAmount = invoices
-    .filter((invoice) => invoice.status === "Draft")
-    .reduce((sum, invoice) => sum + invoice.amountCents, 0);
+  const draftInvoices = invoices.filter(
+    (invoice) => invoice.status === "Draft",
+  );
+  const draftAmount = currencyAmountSummary(
+    draftInvoices,
+    invoiceCurrency,
+    (invoice) => invoice.amountCents,
+    fallbackCurrency,
+  );
   const payments = state.invoicePayments ?? [];
-  const paymentTotal = payments.reduce(
-    (sum, payment) => sum + (payment.amountCents ?? 0),
-    0,
+  const invoiceForPayment = (payment: any) =>
+    invoices.find((item) => item.id === payment.invoiceId);
+  const paymentCurrency = (payment: any) =>
+    invoiceForPayment(payment)?.currency ?? fallbackCurrency;
+  const activePayments = payments.filter((payment) => !payment.reversedAt);
+  const paymentTotal = currencyAmountSummary(
+    activePayments,
+    paymentCurrency,
+    (payment) => payment.amountCents,
+    fallbackCurrency,
   );
+  const reversedCount = payments.length - activePayments.length;
   return (
     <div className={styles.stack}>
       <div className={styles.statsGrid}>
         <Stat
           label="Outstanding"
-          value={money(outstanding, state.studio.currency)}
-          detail={`${issued.length} issued invoice${issued.length === 1 ? "" : "s"}`}
+          value={outstanding.value}
+          detail={[
+            `${issued.length} issued invoice${issued.length === 1 ? "" : "s"}`,
+            outstanding.detail,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         />
         <Stat
           label="Overdue"
-          value={money(overdueAmount, state.studio.currency)}
-          detail={`${overdueInvoices.length} past due`}
+          value={overdueAmount.value}
+          detail={[`${overdueInvoices.length} past due`, overdueAmount.detail]
+            .filter(Boolean)
+            .join(" · ")}
         />
         <Stat
           label="Draft billing"
-          value={money(draftAmount, state.studio.currency)}
+          value={draftAmount.value}
+          detail={draftAmount.detail}
         />
         <Stat
           label="Payments"
-          value={money(paymentTotal, state.studio.currency)}
-          detail={`${payments.length} recorded`}
+          value={paymentTotal.value}
+          detail={[
+            `${activePayments.length} recorded`,
+            reversedCount ? `${reversedCount} reversed` : undefined,
+            paymentTotal.detail,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         />
       </div>
       <Section title="Invoices">
@@ -1537,16 +1573,13 @@ function Finance({ state }: { state: StudioState }) {
               <div>
                 <strong>
                   {invoice.number || invoice.id} ·{" "}
-                  {money(
-                    invoice.amountCents,
-                    invoice.currency ?? state.studio.currency,
-                  )}
+                  {money(invoice.amountCents, invoiceCurrency(invoice))}
                 </strong>
                 <span>
                   {project(state, invoice.projectId)?.name} · due{" "}
                   {shortDate(invoice.dueDate)}
                   {remaining > 0
-                    ? ` · ${money(remaining, invoice.currency ?? state.studio.currency)} remaining`
+                    ? ` · ${money(remaining, invoiceCurrency(invoice))} remaining`
                     : ""}
                 </span>
               </div>
@@ -1566,17 +1599,12 @@ function Finance({ state }: { state: StudioState }) {
           .slice(-8)
           .reverse()
           .map((payment) => {
-            const invoice = invoices.find(
-              (item) => item.id === payment.invoiceId,
-            );
+            const invoice = invoiceForPayment(payment);
             return (
               <div className={styles.row} key={payment.id}>
                 <div>
                   <strong>
-                    {money(
-                      payment.amountCents ?? 0,
-                      payment.currency ?? state.studio.currency,
-                    )}
+                    {money(payment.amountCents ?? 0, paymentCurrency(payment))}
                   </strong>
                   <span>
                     {invoice?.number ??
@@ -1584,21 +1612,24 @@ function Finance({ state }: { state: StudioState }) {
                       "Unallocated payment"}
                   </span>
                 </div>
-                <small>
-                  {shortDate(
-                    payment.date ?? payment.receivedAt ?? payment.createdAt,
-                  )}
-                </small>
+                <div className={styles.rowActions}>
+                  {payment.reversedAt && <em>Reversed</em>}
+                  <small>
+                    {shortDate(
+                      payment.date ?? payment.receivedAt ?? payment.createdAt,
+                    )}
+                  </small>
+                </div>
               </div>
             );
           })}
         {!payments.length && <EmptyRow text="No payments recorded." />}
       </Section>
       <div className={styles.statsGrid}>
-        <Stat label="Billed" value={money(billed, state.studio.currency)} />
+        <Stat label="Billed" value={billed.value} detail={billed.detail} />
         <Stat label="Invoices" value={invoices.length} />
       </div>
-      <Notice text="Finance remains permission-projected by the control plane. Contract value, earned revenue, invoices, receipts, and bank cash are never merged or invented." />
+      <Notice text="Finance remains permission-projected by the control plane. Contract value, earned revenue, invoices, receipts, and bank cash are never merged or invented. Mixed currencies are reported separately rather than converted." />
     </div>
   );
 }
