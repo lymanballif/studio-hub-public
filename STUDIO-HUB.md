@@ -69,6 +69,8 @@ deploy/hetzner/install-provider.sh user@SERVER_IP
 
 Restart Buzz, then open **Agents → New agent → Studio cloud**. The provider reads the non-secret host/user pair from `~/.config/studio-hub/hetzner.json`; `STUDIO_HETZNER_HOST` and `STUDIO_HETZNER_USER` also work. Agent private keys are generated on the server and never enter the desktop config or the git repository.
 
+The Studio page in native Buzz can also authenticate with the user's Buzz identity instead of a pasted token when `STUDIO_NOSTR_ACTORS` maps that identity pubkey to their studio person email, for example `64hexpubkey:owner@example.com`. Buzz signs each control-plane request locally; private keys never leave the desktop.
+
 Cloud agents run **OpenCode 2.4.2 in ACP mode** with **OpenCode Browse 0.1.5** in the same content-pinned container image. The server builds that image during provisioning from digest-pinned Buzz Sprig and OpenCode bases, then records the local image ID in `/var/lib/studio-hub/agents/agent-image`.
 
 Before creating agents, put model-provider settings and credentials in `/var/lib/studio-hub/agents/shared.env` on the server, mode `0600`. The image default is OpenRouter's Meta Muse Ember:

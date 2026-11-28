@@ -23,6 +23,7 @@ import { z } from "zod";
 import type { Person, Receipt, StudioState } from "../shared/types.js";
 import type { createStudioAuth } from "./auth.js";
 import { hasAuthorization } from "./agent-auth.js";
+import { buzzIdentityActor } from "./nostr-auth.js";
 import {
   bootstrapOptionsSchema,
   type BootstrapOptions,
@@ -494,7 +495,9 @@ export function createStudioChanges({
       agent?.actor ??
       (demo
         ? demoActor(request, state)
-        : (account?.actorForSession(session, state) ?? null));
+        : (buzzIdentityActor(request, state, now()) ??
+          account?.actorForSession(session, state) ??
+          null));
     return { state, actor, session, agent };
   }
   async function sessionFor(request: Request): Promise<Session> {
