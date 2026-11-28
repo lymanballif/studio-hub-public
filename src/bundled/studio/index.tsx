@@ -12,6 +12,15 @@ function reply(value: unknown) {
   return JSON.stringify(value, null, 2);
 }
 
+function canonicalStudioUrl(url: string) {
+  const target = import.meta.env.VITE_STUDIO_CONTROL_PLANE_URL;
+  const proxied = new URL(url, window.location.href);
+  if (!target || !proxied.pathname.startsWith("/studio-api/"))
+    return proxied.toString();
+  const upstreamPath = `${proxied.pathname.slice("/studio-api".length)}${proxied.search}`;
+  return new URL(upstreamPath, target).toString();
+}
+
 function sha256Hex(bytes: ArrayBuffer) {
   return Array.from(new Uint8Array(bytes), (byte) =>
     byte.toString(16).padStart(2, "0"),
@@ -24,7 +33,7 @@ export const apply: PluginModule["apply"] = (ctx) => {
     return new StudioClient(config, async ({ url, method, body }) => {
       const selected = ctx.communityReader.snapshot().selected;
       if (!selected) return {};
-      const absolute = new URL(url, window.location.href).toString();
+      const absolute = canonicalStudioUrl(url);
       const tags = [
         ["u", absolute],
         ["method", method],

@@ -223,6 +223,9 @@ export default defineConfig(async ({ command, mode }) => {
     plugins,
     resolve: { alias: diffHighlighterAliases },
     define: {
+      "import.meta.env.VITE_STUDIO_CONTROL_PLANE_URL": JSON.stringify(
+        process.env.STUDIO_CONTROL_PLANE_URL ?? "",
+      ),
       "import.meta.env.VITE_BUZZ_FRONTEND_SOURCE_REVISION": JSON.stringify(
         frontendIdentity.revision ?? "",
       ),

@@ -183,9 +183,10 @@ function actorTarget(request: express.Request, event: {
   )
     return null;
   const host = request.headers.host;
+  const development = process.env.NODE_ENV !== "production";
   if (
     url.host !== host &&
-    !loopbackHost(url.host) &&
+    !(development && loopbackHost(url.host)) &&
     !allowedProxyHosts().has(url.host)
   )
     return null;
