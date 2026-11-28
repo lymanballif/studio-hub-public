@@ -23,20 +23,31 @@ import {
 } from "./api";
 import { Badge } from "../../shared/design-system/ui/Badge";
 import { Button } from "../../shared/design-system/ui/Button";
+import { CountBadge } from "../../shared/design-system/ui/CountBadge";
 import { EmptyState } from "../../shared/design-system/ui/EmptyState";
 import { FullPageSurface } from "../../shared/design-system/ui/FullPageSurface";
 import { Input } from "../../shared/design-system/ui/Input";
 import { LoadingRegion } from "../../shared/design-system/ui/LoadingRegion";
 import { NavigationItem } from "../../shared/design-system/ui/NavigationItem";
+import { NavigationSection } from "../../shared/design-system/ui/NavigationSection";
+import { SidebarNavigation } from "../../shared/design-system/ui/SidebarNavigation";
 import {
   PanelHeader,
   PanelHeaderLabel,
 } from "../../shared/design-system/ui/PanelHeader";
 import { Select } from "../../shared/design-system/ui/Select";
 import {
+  ChartBarIcon,
   ClockIcon,
+  FileSpreadsheetIcon,
+  FolderOpenIcon,
+  GaugeIcon,
+  GearIcon,
+  ListChecksIcon,
   RobotIcon,
   SettingsAiIcon,
+  TimerIcon,
+  UsersIcon,
 } from "../../shared/design-system/icons";
 import styles from "./StudioPage.module.css";
 
@@ -50,17 +61,63 @@ type View =
   | "people"
   | "agents"
   | "settings";
-const views: { id: View; label: string }[] = [
-  { id: "home", label: "Home" },
-  { id: "work", label: "Work" },
-  { id: "projects", label: "Projects" },
-  { id: "pipeline", label: "Pipeline" },
-  { id: "time", label: "Time" },
-  { id: "finance", label: "Finance" },
-  { id: "people", label: "People" },
-  { id: "agents", label: "Agents" },
-  { id: "settings", label: "Settings" },
+const views: {
+  id: View;
+  label: string;
+  group: "Operate" | "Manage" | "System";
+  icon: React.ReactNode;
+}[] = [
+  {
+    id: "home",
+    label: "Home",
+    group: "Operate",
+    icon: <GaugeIcon size={16} />,
+  },
+  {
+    id: "work",
+    label: "Work",
+    group: "Operate",
+    icon: <ListChecksIcon size={16} />,
+  },
+  {
+    id: "projects",
+    label: "Projects",
+    group: "Operate",
+    icon: <FolderOpenIcon size={16} />,
+  },
+  {
+    id: "pipeline",
+    label: "Pipeline",
+    group: "Operate",
+    icon: <ChartBarIcon size={16} />,
+  },
+  { id: "time", label: "Time", group: "Manage", icon: <TimerIcon size={16} /> },
+  {
+    id: "finance",
+    label: "Finance",
+    group: "Manage",
+    icon: <FileSpreadsheetIcon size={16} />,
+  },
+  {
+    id: "people",
+    label: "People",
+    group: "Manage",
+    icon: <UsersIcon size={16} />,
+  },
+  {
+    id: "agents",
+    label: "Agents",
+    group: "System",
+    icon: <RobotIcon size={16} />,
+  },
+  {
+    id: "settings",
+    label: "Settings",
+    group: "System",
+    icon: <GearIcon size={16} />,
+  },
 ];
+const navigationGroups = ["Operate", "Manage", "System"] as const;
 
 type LoadState = {
   session?: StudioSession | undefined;
@@ -143,6 +200,30 @@ export function StudioPage() {
     return () => controller.abort();
   }, [client, reload]);
 
+  const navigationCount = (item: View) => {
+    const state = load.state;
+    if (!state) return undefined;
+    if (item === "work")
+      return state.assignments.filter(
+        (a) => a.status !== "Done" && !a.abandoned,
+      ).length;
+    if (item === "projects")
+      return state.projects.filter((p) => p.status === "Active" && !p.removedAt)
+        .length;
+    if (item === "pipeline")
+      return state.opportunities.filter(
+        (o) => !o.convertedProjectId && !o.closedOn,
+      ).length;
+    if (item === "finance")
+      return state.invoices.filter((invoice) => invoice.status === "Issued")
+        .length;
+    if (item === "agents")
+      return (load.runs ?? []).filter((run) =>
+        ["queued", "running", "waiting-review"].includes(run.status),
+      ).length;
+    return undefined;
+  };
+
   const saveConfig = (next: StudioConfig) => {
     setConfig(next);
     writeStudioConfig(next);
@@ -161,11 +242,13 @@ export function StudioPage() {
   };
 
   const connected = !!(load.session?.authenticated && load.state);
+  const activeView = views.find((item) => item.id === view);
   return (
     <FullPageSurface aria-label="Studio Hub">
       <PanelHeader
         title={
           <PanelHeaderLabel title={load.state?.studio.name ?? "Studio Hub"}>
+            {activeView && <Badge>{activeView.label}</Badge>}
             {load.state && <Badge>rev {load.state.revision}</Badge>}
           </PanelHeaderLabel>
         }
@@ -191,15 +274,35 @@ export function StudioPage() {
       />
       <div className={styles.body}>
         <nav className={styles.nav} aria-label="Studio sections">
-          {views.map((item) => (
-            <NavigationItem
-              key={item.id}
-              label={item.label}
-              selected={view === item.id}
-              onClick={() => setView(item.id)}
-              variant="row"
-            />
-          ))}
+          <SidebarNavigation>
+            {navigationGroups.map((group) => (
+              <NavigationSection key={group} label={group}>
+                {views
+                  .filter((item) => item.group === group)
+                  .map((item) => {
+                    const count = navigationCount(item.id);
+                    return (
+                      <NavigationItem
+                        key={item.id}
+                        label={item.label}
+                        icon={item.icon}
+                        trailing={
+                          count ? (
+                            <CountBadge
+                              count={count}
+                              label={`${count} ${count === 1 ? "item" : "items"} in ${item.label}`}
+                            />
+                          ) : undefined
+                        }
+                        selected={view === item.id}
+                        onClick={() => setView(item.id)}
+                        variant="row"
+                      />
+                    );
+                  })}
+              </NavigationSection>
+            ))}
+          </SidebarNavigation>
         </nav>
         <main className={styles.content}>
           {load.error && <Notice tone="danger" text={load.error} />}
@@ -669,6 +772,8 @@ function Work({
   const [projectId, setProjectId] = useState(state.projects[0]?.id ?? "");
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropColumn, setDropColumn] = useState<string | null>(null);
+  const [boardProjectId, setBoardProjectId] = useState("all");
+  const [mineOnly, setMineOnly] = useState(false);
   const deliverables = state.deliverables.filter(
     (d) => d.projectId === projectId,
   );
@@ -677,6 +782,12 @@ function Work({
     ? deliverableId
     : (deliverables[0]?.id ?? "");
   const me = state.currentPersonId;
+  const visibleAssignments = state.assignments.filter(
+    (assignment) =>
+      !assignment.abandoned &&
+      (boardProjectId === "all" || assignment.projectId === boardProjectId) &&
+      (!mineOnly || assignment.makerId === me),
+  );
 
   const canOrderCards = person(state, me)?.type !== "Contractor";
   const moveCard = (
@@ -827,13 +938,47 @@ function Work({
           </Button>
         </div>
       </Section>
+      <div className={styles.boardToolbar}>
+        <div>
+          <strong>Delivery board</strong>
+          <span>
+            {visibleAssignments.length} open or completed cards in this view
+          </span>
+        </div>
+        <div className={styles.boardFilters}>
+          <Select
+            label="Project filter"
+            variant="compact"
+            size="sm"
+            value={boardProjectId}
+            onValueChange={(value) => setBoardProjectId(value)}
+            groups={[
+              {
+                label: "Board",
+                options: [
+                  { value: "all", label: "All projects" },
+                  ...state.projects.map((p) => ({
+                    value: p.id,
+                    label: p.name,
+                  })),
+                ],
+              },
+            ]}
+          />
+          <Button
+            size="sm"
+            variant={mineOnly ? "prominent" : "subtle"}
+            onClick={() => setMineOnly((value) => !value)}
+          >
+            Mine only
+          </Button>
+        </div>
+      </div>
       <Notice text="Drag cards within or across columns to reorder them. Back and Advance remain available for keyboard and precise lifecycle movement." />
       <div className={styles.board}>
         {statuses.map((status) => {
           const items = orderedAssignments(
-            state.assignments.filter(
-              (a) => a.status === status && !a.abandoned,
-            ),
+            visibleAssignments.filter((a) => a.status === status),
           );
           return (
             <section
@@ -1016,72 +1161,106 @@ function Pipeline({
   state: StudioState;
   act(action: string, payload: Record<string, unknown>): Promise<void>;
 }) {
+  const open = state.opportunities.filter(
+    (opportunity) => !opportunity.convertedProjectId && !opportunity.closedOn,
+  );
+  const today = state.studio.today;
+  const overdue = open.filter(
+    (opportunity) =>
+      opportunity.nextActionDate && opportunity.nextActionDate < today,
+  );
+  const agreement = open.filter(
+    (opportunity) => opportunity.stage === "Agreement",
+  );
+  const activeValue = open.reduce(
+    (sum, opportunity) => sum + (opportunity.valueCents ?? 0),
+    0,
+  );
   return (
-    <div className={styles.board}>
-      {stages.map((stage) => {
-        const items = state.opportunities.filter((o) => o.stage === stage);
-        return (
-          <section className={styles.boardColumn} key={stage}>
-            <h3>
-              {stage}
-              <Badge>{items.length}</Badge>
-            </h3>
-            {items.map((opportunity) => {
-              const index = stages.indexOf(stage);
-              return (
-                <article className={styles.card} key={opportunity.id}>
-                  <strong>{opportunity.name}</strong>
-                  <span>
-                    {organization(state, opportunity.organizationId)?.name ??
-                      "Unknown organization"}
-                  </span>
-                  <small>
-                    {money(opportunity.valueCents, opportunity.currency)} · next{" "}
-                    {shortDate(opportunity.nextActionDate)}
-                  </small>
-                  <p>
-                    {opportunity.nextAction ||
-                      opportunity.description ||
-                      "No next action recorded."}
-                  </p>
-                  <div className={styles.cardActions}>
-                    {index > 0 && (
-                      <Button
-                        size="sm"
-                        onClick={() =>
-                          void act("opportunity.move", {
-                            id: opportunity.id,
-                            expectedOpportunityRevision: opportunity.revision,
-                            stage: stages[index - 1],
-                          })
-                        }
-                      >
-                        Back
-                      </Button>
-                    )}
-                    {index < stages.length - 1 && (
-                      <Button
-                        size="sm"
-                        variant="prominent"
-                        onClick={() =>
-                          void act("opportunity.move", {
-                            id: opportunity.id,
-                            expectedOpportunityRevision: opportunity.revision,
-                            stage: stages[index + 1],
-                          })
-                        }
-                      >
-                        Advance
-                      </Button>
-                    )}
-                  </div>
-                </article>
-              );
-            })}
-            {!items.length && <EmptyRow text="No opportunities" />}
-          </section>
-        );
-      })}
+    <div className={styles.stack}>
+      <div className={styles.statsGrid}>
+        <Stat label="Open opportunities" value={open.length} />
+        <Stat
+          label="Pipeline value"
+          value={money(activeValue, state.studio.currency)}
+        />
+        <Stat
+          label="Needs action"
+          value={overdue.length}
+          detail="next action date passed"
+        />
+        <Stat label="In agreement" value={agreement.length} />
+      </div>
+      <div className={styles.board}>
+        {stages.map((stage) => {
+          const items = open.filter((o) => o.stage === stage);
+          return (
+            <section className={styles.boardColumn} key={stage}>
+              <h3>
+                {stage}
+                <Badge>{items.length}</Badge>
+              </h3>
+              {items.map((opportunity) => {
+                const index = stages.indexOf(stage);
+                const actionOverdue =
+                  opportunity.nextActionDate &&
+                  opportunity.nextActionDate < today;
+                return (
+                  <article className={styles.card} key={opportunity.id}>
+                    <strong>{opportunity.name}</strong>
+                    <span>
+                      {organization(state, opportunity.organizationId)?.name ??
+                        "Unknown organization"}
+                    </span>
+                    <small>
+                      {money(opportunity.valueCents, opportunity.currency)} ·
+                      next {shortDate(opportunity.nextActionDate)}
+                    </small>
+                    {actionOverdue && <em>Next action is overdue</em>}
+                    <p>
+                      {opportunity.nextAction ||
+                        opportunity.description ||
+                        "No next action recorded."}
+                    </p>
+                    <div className={styles.cardActions}>
+                      {index > 0 && (
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            void act("opportunity.move", {
+                              id: opportunity.id,
+                              expectedOpportunityRevision: opportunity.revision,
+                              stage: stages[index - 1],
+                            })
+                          }
+                        >
+                          Back
+                        </Button>
+                      )}
+                      {index < stages.length - 1 && (
+                        <Button
+                          size="sm"
+                          variant="prominent"
+                          onClick={() =>
+                            void act("opportunity.move", {
+                              id: opportunity.id,
+                              expectedOpportunityRevision: opportunity.revision,
+                              stage: stages[index + 1],
+                            })
+                          }
+                        >
+                          Advance
+                        </Button>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+              {!items.length && <EmptyRow text="No opportunities" />}
+            </section>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -1101,8 +1280,52 @@ function Time({
     .filter((e) => e.personId === me)
     .slice(-12)
     .reverse();
+  const today = new Date(`${state.studio.today}T00:00:00Z`);
+  const weekStart = new Date(today);
+  weekStart.setUTCDate(weekStart.getUTCDate() - 6);
+  const inWeek = state.timeEntries.filter((entry) => {
+    if (entry.personId !== me || typeof entry.date !== "string") return false;
+    const date = new Date(`${entry.date}T00:00:00Z`);
+    return date >= weekStart && date <= today;
+  });
+  const weekHours = inWeek.reduce((sum, entry) => sum + (entry.hours ?? 0), 0);
+  const billableHours = inWeek.reduce(
+    (sum, entry) => sum + (entry.billable === false ? 0 : (entry.hours ?? 0)),
+    0,
+  );
+  const projectHours = new Map<string, number>();
+  for (const entry of inWeek)
+    projectHours.set(
+      entry.projectId ?? "",
+      (projectHours.get(entry.projectId ?? "") ?? 0) + (entry.hours ?? 0),
+    );
+  const projectBreakdown = [...projectHours.entries()].sort(
+    (a, b) => b[1] - a[1],
+  );
   return (
     <div className={styles.stack}>
+      <div className={styles.statsGrid}>
+        <Stat
+          label="Last 7 days"
+          value={hours(weekHours)}
+          detail="your recorded time"
+        />
+        <Stat
+          label="Billable"
+          value={hours(billableHours)}
+          detail={
+            weekHours
+              ? `${Math.round((billableHours / weekHours) * 100)}% of recorded`
+              : "No time yet"
+          }
+        />
+        <Stat label="Entries" value={inWeek.length} detail="last 7 days" />
+        <Stat
+          label="Timer"
+          value={timer ? "Running" : "Stopped"}
+          detail={timer ? project(state, timer.projectId)?.name : undefined}
+        />
+      </div>
       <Section title="Live timer">
         {timer ? (
           <div className={styles.timerCard}>
@@ -1169,6 +1392,23 @@ function Time({
           </div>
         )}
       </Section>
+      <Section title="Time by project">
+        {projectBreakdown.map(([id, total]) => (
+          <div className={styles.row} key={id || "internal"}>
+            <div>
+              <strong>{project(state, id)?.name ?? "Internal"}</strong>
+              <span>
+                {Math.round((total / Math.max(weekHours, 0.01)) * 100)}% of the
+                week
+              </span>
+            </div>
+            <strong>{hours(total)}</strong>
+          </div>
+        ))}
+        {!projectBreakdown.length && (
+          <EmptyRow text="No project time in the last seven days." />
+        )}
+      </Section>
       <Section title="Recent entries">
         {entries.map((entry) => (
           <div className={styles.row} key={entry.id}>
@@ -1201,40 +1441,126 @@ function Finance({ state }: { state: StudioState }) {
   const billed = invoices
     .filter((invoice) => invoice.status !== "Draft")
     .reduce((sum, invoice) => sum + invoice.amountCents, 0);
+  const today = new Date(`${state.studio.today}T00:00:00Z`);
+  const daysOverdue = (invoice: any) => {
+    if (!invoice.dueDate) return 0;
+    const due = new Date(`${invoice.dueDate}T00:00:00Z`);
+    return Math.max(
+      0,
+      Math.floor((today.getTime() - due.getTime()) / 86_400_000),
+    );
+  };
+  const overdueInvoices = issued.filter((invoice) => daysOverdue(invoice) > 0);
+  const overdueAmount = overdueInvoices.reduce(
+    (sum, invoice) =>
+      sum + Math.max(0, invoice.amountCents - invoice.paidCents),
+    0,
+  );
+  const draftAmount = invoices
+    .filter((invoice) => invoice.status === "Draft")
+    .reduce((sum, invoice) => sum + invoice.amountCents, 0);
+  const payments = state.invoicePayments ?? [];
+  const paymentTotal = payments.reduce(
+    (sum, payment) => sum + (payment.amountCents ?? 0),
+    0,
+  );
   return (
     <div className={styles.stack}>
       <div className={styles.statsGrid}>
         <Stat
           label="Outstanding"
           value={money(outstanding, state.studio.currency)}
+          detail={`${issued.length} issued invoice${issued.length === 1 ? "" : "s"}`}
         />
-        <Stat label="Billed" value={money(billed, state.studio.currency)} />
-        <Stat label="Invoices" value={invoices.length} />
-        <Stat label="Payments" value={state.invoicePayments?.length ?? 0} />
+        <Stat
+          label="Overdue"
+          value={money(overdueAmount, state.studio.currency)}
+          detail={`${overdueInvoices.length} past due`}
+        />
+        <Stat
+          label="Draft billing"
+          value={money(draftAmount, state.studio.currency)}
+        />
+        <Stat
+          label="Payments"
+          value={money(paymentTotal, state.studio.currency)}
+          detail={`${payments.length} recorded`}
+        />
       </div>
       <Section title="Invoices">
-        {invoices.map((invoice) => (
-          <div className={styles.row} key={invoice.id}>
-            <div>
-              <strong>
-                {invoice.number || invoice.id} ·{" "}
-                {money(
-                  invoice.amountCents,
-                  invoice.currency ?? state.studio.currency,
-                )}
-              </strong>
-              <span>
-                {project(state, invoice.projectId)?.name} · due{" "}
-                {shortDate(invoice.dueDate)}
-              </span>
+        {invoices.map((invoice) => {
+          const remaining = Math.max(
+            0,
+            invoice.amountCents - (invoice.paidCents ?? 0),
+          );
+          const overdue =
+            invoice.status === "Issued" ? daysOverdue(invoice) : 0;
+          return (
+            <div className={styles.row} key={invoice.id}>
+              <div>
+                <strong>
+                  {invoice.number || invoice.id} ·{" "}
+                  {money(
+                    invoice.amountCents,
+                    invoice.currency ?? state.studio.currency,
+                  )}
+                </strong>
+                <span>
+                  {project(state, invoice.projectId)?.name} · due{" "}
+                  {shortDate(invoice.dueDate)}
+                  {remaining > 0
+                    ? ` · ${money(remaining, invoice.currency ?? state.studio.currency)} remaining`
+                    : ""}
+                </span>
+              </div>
+              <div className={styles.rowActions}>
+                {overdue > 0 && <em>{overdue}d overdue</em>}
+                <Badge tone={invoice.status === "Paid" ? "success" : "neutral"}>
+                  {invoice.status}
+                </Badge>
+              </div>
             </div>
-            <Badge tone={invoice.status === "Paid" ? "success" : "neutral"}>
-              {invoice.status}
-            </Badge>
-          </div>
-        ))}
+          );
+        })}
         {!invoices.length && <EmptyRow text="No invoices recorded." />}
       </Section>
+      <Section title="Recent payments">
+        {payments
+          .slice(-8)
+          .reverse()
+          .map((payment) => {
+            const invoice = invoices.find(
+              (item) => item.id === payment.invoiceId,
+            );
+            return (
+              <div className={styles.row} key={payment.id}>
+                <div>
+                  <strong>
+                    {money(
+                      payment.amountCents ?? 0,
+                      payment.currency ?? state.studio.currency,
+                    )}
+                  </strong>
+                  <span>
+                    {invoice?.number ??
+                      payment.invoiceId ??
+                      "Unallocated payment"}
+                  </span>
+                </div>
+                <small>
+                  {shortDate(
+                    payment.date ?? payment.receivedAt ?? payment.createdAt,
+                  )}
+                </small>
+              </div>
+            );
+          })}
+        {!payments.length && <EmptyRow text="No payments recorded." />}
+      </Section>
+      <div className={styles.statsGrid}>
+        <Stat label="Billed" value={money(billed, state.studio.currency)} />
+        <Stat label="Invoices" value={invoices.length} />
+      </div>
       <Notice text="Finance remains permission-projected by the control plane. Contract value, earned revenue, invoices, receipts, and bank cash are never merged or invented." />
     </div>
   );
