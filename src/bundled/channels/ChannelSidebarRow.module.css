@@ -1,0 +1,210 @@
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  margin-bottom: var(--space-half);
+  border-radius: var(--radius-row);
+  background: transparent;
+  transition:
+    color var(--duration-state) var(--easing-state),
+    background-color 90ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.row::before {
+  position: absolute;
+  z-index: 0;
+  inset-block: 0;
+  inset-inline: var(--channel-row-fill-start, 0) var(--channel-row-fill-end, 0);
+  border-radius: inherit;
+  background: transparent;
+  content: "";
+  pointer-events: none;
+}
+.row > * {
+  position: relative;
+  z-index: 1;
+}
+/* Keep the menu trigger compact enough for the row. */
+.row:has(:is([data-channel-row-action], [data-solo-row-action])) {
+  --solo-row-action-size: calc(var(--space-6) + var(--space-1));
+}
+.row :is([data-channel-row-action], [data-solo-row-action]) {
+  flex-shrink: 0;
+  width: var(--solo-row-action-size);
+  height: var(--solo-row-action-size);
+  min-height: 0;
+}
+@media (hover: hover) and (pointer: fine) {
+  .row :is([data-channel-row-action], [data-solo-row-action]) {
+    position: absolute;
+    inset-inline-end: var(--channel-row-fill-end, 0%);
+    opacity: 0;
+  }
+  .row [data-channel-row-action] {
+    pointer-events: none;
+  }
+  .row:hover [data-channel-row-action],
+  .row [data-solo-row-action]:hover,
+  :where(html[data-keyboard-navigation])
+    .row:has(:focus-visible)
+    :is([data-channel-row-action], [data-solo-row-action]),
+  .row
+    :is(
+      [data-channel-row-action],
+      [data-solo-row-action]
+    )[aria-expanded="true"] {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  /* Shared keeps its hit area when the menu appears beside it. */
+  .row:has([data-solo-shared])
+  :is([data-channel-row-action], [data-solo-row-action]) {
+    inset-inline-end: var(--size-control-sm);
+  }
+  /* Keep badges in their usual column until the trailing menu appears.
+     Move the badge visually so the title's layout stays fixed. */
+  .row:has(:is([data-channel-row-action], [data-solo-row-action])) {
+    &:is(
+        :hover:has([data-channel-row-action]),
+        :has([data-solo-row-action]:hover),
+        html[data-keyboard-navigation] .row:has(:focus-visible),
+        :has(
+          :is(
+              [data-channel-row-action],
+              [data-solo-row-action]
+            )[aria-expanded="true"]
+        )
+      ) {
+      & .badges {
+        position: relative;
+        inset-inline-end: var(--solo-row-action-size);
+      }
+      /* biome-ignore lint/correctness/noUnknownPseudoClass: CSS Modules global selector; a class selector, not [class~=], because Chromium treats [class~=] as a class-attribute feature and this :has() rule would restyle every classed element in the sidebar on unread changes. */
+      & .select :global(.navigation-item-label) {
+        mask-image: linear-gradient(
+          to left,
+          transparent var(--solo-row-action-size),
+          black calc(var(--solo-row-action-size) + var(--space-2))
+        );
+      }
+    }
+  }
+}
+.row:is(:hover, :has([data-context-menu-present])):not(
+  [data-selected],
+  :has([data-spring-loaded="on"])
+)::before {
+  background: var(--affordance-panel-hover);
+}
+/* A spring-loaded file drag selects the row until it opens or blinks off. */
+.row:is([data-selected], :has([data-spring-loaded="on"])) {
+  --text-row: var(--text-sidebar-selected);
+  --text-subtle: var(--text-sidebar-selected);
+  --text-metadata: var(--text-sidebar-selected);
+  color: var(--text-sidebar-selected);
+}
+.row:is([data-selected], :has([data-spring-loaded="on"]))::before {
+  background: var(--surface-sidebar-selected);
+}
+.row:has([data-spring-loaded]) {
+  transition: none;
+}
+.row .select [data-buzz-ui][data-variant="row"] {
+  background: transparent;
+}
+.row .select {
+  flex: 1;
+  min-width: 0;
+}
+.row .select [data-variant="row"] {
+  display: flex;
+  width: 100%;
+  margin-inline: 0;
+  padding-inline: calc(var(--space-2) + var(--space-half))
+    calc(var(--channel-row-fill-end, 0%) + var(--space-2));
+}
+.row .select [data-variant="row"][data-working] {
+  padding-inline-end: calc(
+    var(--channel-row-fill-end, 0%) +
+    var(--space-2) +
+    var(--space-half)
+  );
+}
+.select [class~="navigation-item-label"] {
+  text-overflow: clip;
+}
+.iconSpace {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: var(--space-6);
+  flex: 0 0 1.25rem;
+}
+.iconSpace[data-dm-cue] {
+  margin-inline-end: var(--space-half);
+}
+.iconSpace[data-dm-avatar] {
+  margin-inline: calc(-1 * (var(--space-1) / 4))
+    calc(var(--space-half) + (var(--space-1) / 4));
+}
+.iconSpace[data-dm-visual] {
+  margin-inline-end: var(--space-half);
+}
+.select [class~="navigation-item-trailing"] {
+  display: flex;
+  align-items: center;
+}
+.badges {
+  display: inline-flex;
+  align-items: center;
+  padding-inline-end: var(--space-1);
+  gap: var(--space-2);
+}
+.badges[data-working] {
+  padding-inline-end: 0;
+}
+.nameContent {
+  --user-status-emoji-size: var(--sidenav-emoji-size);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.nameContent[data-name-accessory] {
+  width: fit-content;
+  max-width: 100%;
+}
+.label {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.muted {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--text-metadata);
+}
+.label:only-child {
+  width: 100%;
+}
+.nameContent[data-name-accessory] .label {
+  width: auto;
+  max-width: 100%;
+  flex: 0 1 auto;
+}
+.row[data-ordinary] .label {
+  color: var(--text-navigation-unread);
+  font-weight: var(--type-weight-semibold);
+}
+/* The selected destination carries its fill's ink, which may be white on a
+   saturated accent; the weight still marks it unread. */
+.row[data-selected][data-ordinary] .label {
+  color: var(--text-row-selected);
+}
+.menu {
+  width: max-content;
+  max-width: var(--available-width);
+}

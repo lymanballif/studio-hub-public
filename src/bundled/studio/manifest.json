@@ -1,0 +1,18 @@
+{
+  "id": "buzz.studio",
+  "name": "Studio Hub",
+  "apiVersion": 1,
+  "description": "Operate a professional-services studio with projects, delivery, time, finance, people, and permission-scoped autonomous agents.",
+  "discovery": {
+    "category": "productivity",
+    "tags": ["Essentials", "tasks", "coding-agents"]
+  },
+  "host": {
+    "processes": [
+      {
+        "id": "hetzner",
+        "program": "buzz-backend-hetzner"
+      }
+    ]
+  }
+}

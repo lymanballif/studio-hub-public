@@ -1,0 +1,294 @@
+#!/usr/bin/env python3
+"""Server-side Studio cloud agent provider. One JSON request on stdin, one on stdout."""
+import hashlib, json, os, pathlib, re, secrets, shutil, socket, subprocess, sys, tempfile, time
+
+DEFAULT_IMAGE='ghcr.io/block/buzz-sprig:sha-6530b58@sha256:17facfc7608d8ddb33bc056c9aaba1098f4ef6abe5655702fbfd7584d1f74d76'
+RESERVED={'BUZZ_RELAY_URL','BUZZ_PRIVATE_KEY','NOSTR_PRIVATE_KEY','BUZZ_AUTH_TAG','BUZZ_ACP_AGENT_OWNER','BUZZ_ACP_AGENT_COMMAND','BUZZ_ACP_AGENT_ARGS','BUZZ_ACP_SYSTEM_PROMPT','BUZZ_ACP_SYSTEM_PROMPT_FILE','BUZZ_ACP_PRIVATE_KEY','BUZZ_ACP_MCP_COMMAND','BUZZ_ACP_MCP_ARGS','BUZZ_ACP_MCP_ENV','BUZZ_ACP_DISPLAY_NAME','BUZZ_ACP_EXIT_AFTER_INACTIVITY','BUZZ_MANAGED_AGENT_START_NONCE','BUZZ_ACP_NO_PRESENCE'}
+ROOT=pathlib.Path(os.environ.get('STUDIO_AGENT_ROOT','/var/lib/studio-hub/agents'))
+P=0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
+GX=0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798
+GY=0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8
+N=0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
+
+def answer(value): print(json.dumps(value,separators=(',',':')))
+def fail(message): answer({'ok':False,'error':message}); return 0
+def run(args,timeout=120): return subprocess.run(args,text=True,capture_output=True,timeout=timeout)
+def valid_pubkey(value): return isinstance(value,str) and re.fullmatch(r'[0-9a-f]{64}',value or '') is not None
+def valid_signature(value): return isinstance(value,str) and re.fullmatch(r'[0-9a-f]{128}',value or '') is not None
+def valid_name(value): return isinstance(value,str) and 0<len(value.strip())<=120
+def env_key(key): return key and (key[0].isalpha() or key[0]=='_') and all(c.isalnum() or c=='_' for c in key)
+
+def point_add(a,b):
+    if a is None: return b
+    if b is None: return a
+    x1,y1=a; x2,y2=b
+    if x1==x2 and (y1+y2)%P==0: return None
+    if a==b: slope=(3*x1*x1)*pow(2*y1,-1,P)%P
+    else: slope=(y2-y1)*pow(x2-x1,-1,P)%P
+    x=(slope*slope-x1-x2)%P
+    return x,(slope*(x1-x)-y1)%P
+
+def public_key(secret_hex):
+    scalar=int(secret_hex,16)
+    if scalar <= 0 or scalar >= N: raise ValueError('invalid secret key')
+    point=None; base=(GX,GY)
+    while scalar:
+        if scalar&1: point=point_add(point,base)
+        base=point_add(base,base); scalar//=2
+    if not point: raise ValueError('invalid secret key')
+    return f'{point[0]:064x}'
+
+def provision_id(value):
+    value=str(value or '')
+    return value if re.fullmatch(r'[A-Za-z0-9_-]{8,100}',value) else ''
+
+def state_path(pid): return ROOT/'state'/(hashlib.sha256(pid.encode()).hexdigest()+'.json')
+def env_path(pubkey): return ROOT/'env'/('buzz-agent-'+pubkey+'.env')
+def instructions_path(pubkey): return ROOT/'instructions'/(pubkey+'.txt')
+def container_name(pubkey): return 'studio-agent-'+pubkey[:24]
+def browse_root(pubkey): return ROOT/'browse'/pubkey
+
+def configured_default_image():
+    try:
+        image=(ROOT/'agent-image').read_text().strip()
+        if image: return image
+    except Exception: pass
+    return DEFAULT_IMAGE
+
+def host_port_free(port):
+    try:
+        with socket.socket() as check:
+            check.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+            check.bind(('127.0.0.1',port))
+        return True
+    except OSError:
+        return False
+
+def allocate_browse_port(record):
+    current=record.get('browse_port')
+    try: current=int(current)
+    except Exception: current=0
+    if 1024<=current<=65535: return current
+    used=set()
+    for row in records():
+        try: used.add(int(row.get('browse_port') or 0))
+        except Exception: pass
+    seed=int(record['pubkey'][:4],16)%5000
+    for offset in range(5000):
+        candidate=21000+(seed+offset)%5000
+        if candidate not in used and host_port_free(candidate):
+            record['browse_port']=candidate
+            return candidate
+    raise ValueError('no Browse relay port is available')
+
+def prepare_browse_state(record):
+    root=browse_root(record['pubkey'])
+    for kind in ('config','data','state','cache'):
+        (root/kind/'browse').mkdir(parents=True,exist_ok=True)
+    if os.geteuid()==0:
+        for base,dirs,files in os.walk(root):
+            os.chown(base,1000,1000)
+            for name in files: os.chown(os.path.join(base,name),1000,1000)
+        return root,1000,1000
+    return root,os.geteuid(),os.getegid()
+
+def load_record_by_pid(pid):
+    path=state_path(pid)
+    if not path.exists(): return None
+    try: return json.loads(path.read_text())
+    except Exception: return None
+
+def records():
+    directory=ROOT/'state'
+    if not directory.exists(): return []
+    out=[]
+    for path in directory.glob('*.json'):
+        try: out.append(json.loads(path.read_text()))
+        except Exception: pass
+    return out
+
+def find_record(pubkey):
+    return next((row for row in records() if row.get('pubkey')==pubkey),None)
+
+def save_record(record):
+    pid=record['provision_id']; path=state_path(pid)
+    path.parent.mkdir(parents=True,exist_ok=True); os.chmod(path.parent,0o700)
+    fd,temp=tempfile.mkstemp(dir=path.parent,prefix='.tmp-')
+    with os.fdopen(fd,'w') as handle: handle.write(json.dumps(record,separators=(',',':')))
+    os.chmod(temp,0o600); os.replace(temp,path)
+
+def parse_env_file(path):
+    env={}
+    if not path.exists(): return env
+    for line in path.read_text().splitlines():
+        line=line.strip()
+        if not line or line.startswith('#') or '=' not in line: continue
+        key,value=line.split('=',1)
+        if env_key(key): env[key]=value
+    return env
+
+def shared_env():
+    env=parse_env_file(ROOT/'shared.env')
+    for reserved in RESERVED: env.pop(reserved,None)
+    return env
+
+def write_env(record,auth=None):
+    pubkey=record['pubkey']; env=shared_env()
+    auth = auth or record.get('auth')
+    env.update({
+      'BUZZ_RELAY_URL':record['community'],
+      'BUZZ_PRIVATE_KEY':record['private_key'],
+      'NOSTR_PRIVATE_KEY':record['private_key'],
+      'BUZZ_ACP_DISPLAY_NAME':record.get('name','Studio agent'),
+      'BUZZ_ACP_MCP_COMMAND':'buzz-dev-mcp',
+      'BUZZ_ACP_AGENT_COMMAND':record.get('command','opencode'),
+      'BUZZ_ACP_AGENT_ARGS':record.get('args','acp'),
+      'OPENCODE_BROWSER_PORT':str(allocate_browse_port(record)),
+      'XDG_CONFIG_HOME':'/run/browse/config',
+      'XDG_DATA_HOME':'/run/browse/data',
+      'XDG_STATE_HOME':'/run/browse/state',
+      'XDG_CACHE_HOME':'/run/browse/cache',
+      'BUZZ_ACP_EXIT_AFTER_INACTIVITY':str(record.get('inactivity_seconds',7200)),
+      'BUZZ_MANAGED_AGENT_START_NONCE':secrets.token_hex(12),
+    })
+    if auth:
+        env['BUZZ_AUTH_TAG']=json.dumps(auth,separators=(',',':'))
+        env['BUZZ_ACP_AGENT_OWNER']=auth[1]
+    invalid=[key for key in env if not env_key(key)]
+    if invalid: raise ValueError('invalid environment variable name: '+invalid[0])
+    multiline=[key for key,value in env.items() if '\n' in str(value) or '\r' in str(value)]
+    if multiline: raise ValueError('environment variable contains a newline: '+multiline[0])
+    path=env_path(pubkey); path.parent.mkdir(parents=True,exist_ok=True); os.chmod(path.parent,0o700)
+    path.write_text(''.join(f'{key}={value}\n' for key,value in sorted(env.items()))); os.chmod(path,0o600)
+    prompt=instructions_path(pubkey); prompt.parent.mkdir(parents=True,exist_ok=True); os.chmod(prompt.parent,0o700)
+    prompt.write_text(record.get('instructions','')); os.chmod(prompt,0o600)
+    return path
+
+def image_for(record):
+    image=str((record.get('provider') or {}).get('image') or DEFAULT_IMAGE)
+    if not re.fullmatch(r'(?:sha256:[0-9a-f]{64}|.+@sha256:[0-9a-f]{64})',image): raise ValueError('agent image must be content-pinned')
+    return image
+
+def publish_profile(record):
+    args=['docker','run','--rm','--entrypoint','buzz','--env-file',str(env_path(record['pubkey'])),image_for(record),'users','set-profile','--name',record.get('name','Studio agent')]
+    if record.get('picture'): args += ['--avatar',record['picture']]
+    result=run(args,90)
+    if result.returncode: raise RuntimeError('could not publish the agent profile: '+result.stderr[-1000:])
+
+def start_container(record):
+    name=container_name(record['pubkey']); image=image_for(record)
+    subprocess.run(['docker','rm','-f',name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    inspect=run(['docker','image','inspect',image],20)
+    if inspect.returncode:
+        pull=run(['docker','pull',image],180)
+        if pull.returncode: raise RuntimeError('could not pull the agent image: '+pull.stderr[-1000:])
+    browse_state,uid,gid=prepare_browse_state(record)
+    port=str(allocate_browse_port(record))
+    created=run(['docker','run','-d','--name',name,'--restart','no','--user',f'{uid}:{gid}','--env-file',str(env_path(record['pubkey'])),'--tmpfs','/home/agent:rw,exec,mode=1777','-w','/home/agent','-e','HOME=/home/agent','-v',str(instructions_path(record['pubkey']))+':/run/studio-instructions:ro','-v',str(browse_state)+':/run/browse:rw','-p','127.0.0.1:'+port+':'+port,'-e','BUZZ_ACP_SYSTEM_PROMPT_FILE=/run/studio-instructions','--label','studio-hub.agent='+record['pubkey'],image],90)
+    if created.returncode: raise RuntimeError('could not start the remote agent container: '+created.stderr[-1200:])
+    time.sleep(1)
+
+def restart_if_running(record):
+    name=container_name(record['pubkey'])
+    inspect=run(['docker','inspect','-f','{{.State.Running}}',name],20)
+    if inspect.returncode==0 and inspect.stdout.strip()=='true':
+        start_container(record)
+
+def provision(request):
+    pid=provision_id((request.get('config') or {}).get('provisionId') or request.get('provision_id'))
+    if not pid: return fail('config.provisionId is required')
+    name=str(request.get('name') or '').strip(); community=str(request.get('community') or '').strip()
+    if not valid_name(name) or not community.startswith(('ws://','wss://')): return fail('agent name and community are invalid')
+    record=load_record_by_pid(pid)
+    if record:
+        return answer({'ok':True,'pubkey':record['pubkey'],**({'picture':record['picture']} if record.get('picture') else {})}) or 0
+    private=secrets.token_hex(32)
+    provider=request.get('provider_config') if isinstance(request.get('provider_config'),dict) else {}
+    try: inactivity=int(provider.get('inactivity_seconds') or 7200)
+    except Exception: return fail('inactivity_seconds must be positive')
+    if inactivity<=0: return fail('inactivity_seconds must be positive')
+    record={'provision_id':pid,'private_key':private,'pubkey':public_key(private),'name':name,'community':community,'instructions':'','command':'opencode','args':'acp','inactivity_seconds':inactivity,'provider':{'image':str(provider.get('image') or configured_default_image())}}
+    picture=request.get('picture')
+    if picture is not None and not (isinstance(picture,str) and picture.startswith('https://')): return fail('agent picture must be an HTTPS image URL')
+    if isinstance(picture,str) and picture.startswith('https://'): record['picture']=picture
+    ROOT.mkdir(parents=True,exist_ok=True); os.chmod(ROOT,0o700); save_record(record)
+    answer({'ok':True,'pubkey':record['pubkey'],**({'picture':picture} if picture else {})}); return 0
+
+def community_matches(record,request):
+    community=request.get('community')
+    return not community or community==record.get('community')
+
+def activate(request):
+    pubkey=str(request.get('pubkey') or '')
+    if not valid_pubkey(pubkey): return fail('pubkey is invalid')
+    record=find_record(pubkey)
+    if not record: return fail('the agent key is unknown to this Hetzner server')
+    if not community_matches(record,request): return fail('the agent belongs to a different community')
+    auth=request.get('auth')
+    if not (isinstance(auth,list) and len(auth)==4 and auth[0]=='auth' and valid_pubkey(auth[1]) and valid_signature(auth[3])): return fail('owner authorization is invalid')
+    name=str(request.get('name') or record.get('name') or '').strip(); community=str(request.get('community') or record.get('community') or '').strip()
+    if not valid_name(name) or not community.startswith(('ws://','wss://')): return fail('agent name and community are invalid')
+    record.update({'name':name,'community':community,'auth':auth})
+    config=request.get('config') or {}
+    if isinstance(config.get('instructions'),str): record['instructions']=config['instructions'][:12000]
+    try:
+        allocate_browse_port(record); save_record(record); write_env(record,auth); publish_profile(record); start_container(record)
+    except Exception as error: return fail(str(error))
+    answer({'ok':True,'status':'running'}); return 0
+
+def profile(request):
+    pubkey=str(request.get('pubkey') or '')
+    record=find_record(pubkey)
+    if not record: return fail('the agent key is unknown to this Hetzner server')
+    if not community_matches(record,request): return fail('the agent belongs to a different community')
+    name=str(request.get('name') or '').strip()
+    if not valid_name(name): return fail('agent name is invalid')
+    record['name']=name
+    picture=request.get('picture')
+    if picture is not None and not (isinstance(picture,str) and picture.startswith('https://')): return fail('agent picture must be an HTTPS image URL')
+    if isinstance(picture,str) and picture.startswith('https://'): record['picture']=picture
+    try:
+        save_record(record); write_env(record); publish_profile(record)
+    except Exception as error: return fail(str(error))
+    answer({'ok':True}); return 0
+
+def instructions(request,setting):
+    pubkey=str(request.get('pubkey') or '')
+    record=find_record(pubkey)
+    if not record: return fail('the agent key is unknown to this Hetzner server')
+    if not community_matches(record,request): return fail('the agent belongs to a different community')
+    if not setting:
+        answer({'ok':True,'instructions':record.get('instructions','')}); return 0
+    text=request.get('instructions')
+    if not isinstance(text,str) or len(text)>12000: return fail('instructions must be at most 12000 characters')
+    record['instructions']=text
+    try:
+        save_record(record); write_env(record); restart_if_running(record)
+    except Exception as error: return fail(str(error))
+    answer({'ok':True}); return 0
+
+def remove(request):
+    pubkey=str(request.get('pubkey') or '')
+    record=find_record(pubkey)
+    if not record:
+        answer({'ok':True}); return 0
+    if not community_matches(record,request): return fail('the agent belongs to a different community')
+    subprocess.run(['docker','rm','-f',container_name(pubkey)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    for path in [env_path(pubkey),instructions_path(pubkey),state_path(record['provision_id'])]:
+        try: path.unlink()
+        except FileNotFoundError: pass
+    shutil.rmtree(browse_root(pubkey),ignore_errors=True)
+    answer({'ok':True}); return 0
+
+def main():
+    try: request=json.load(sys.stdin)
+    except Exception as error: return fail(f'request is not valid JSON: {error}')
+    op=request.get('op')
+    if op=='provision': return provision(request)
+    if op=='activate': return activate(request)
+    if op=='profile': return profile(request)
+    if op=='instructions_get': return instructions(request,False)
+    if op=='instructions_set': return instructions(request,True)
+    if op=='remove': return remove(request)
+    return fail(f'unsupported op {op!r}')
+sys.exit(main())

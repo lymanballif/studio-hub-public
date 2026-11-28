@@ -1,0 +1,59 @@
+#!/bin/bash
+set -euo pipefail
+
+home="${HOME:-/home/agent}"
+config_home="${XDG_CONFIG_HOME:-$home/.config}"
+data_home="${XDG_DATA_HOME:-$home/.local/share}"
+state_home="${XDG_STATE_HOME:-$home/.local/state}"
+cache_home="${XDG_CACHE_HOME:-$home/.cache}"
+mkdir -p "$config_home/opencode" "$config_home/browse" "$data_home/browse" "$state_home/browse" "$cache_home/browse"
+
+model="${OPENCODE_MODEL:-anthropic/claude-sonnet-5-5}"
+model=$(printf '%s' "$model" | sed 's/\\/\\\\/g; s/"/\\"/g')
+
+cat >"$config_home/opencode/opencode.json" <<EOF
+{
+  "\$schema": "https://opencode.ai/config.json",
+  "model": "$model",
+  "update": "disable",
+  "share": "disabled",
+  "permission": {
+    "read": "allow",
+    "edit": "allow",
+    "glob": "allow",
+    "grep": "allow",
+    "list": "allow",
+    "bash": "allow",
+    "task": "allow",
+    "external_directory": "allow",
+    "todowrite": "allow",
+    "question": "allow",
+    "webfetch": "allow",
+    "websearch": "allow",
+    "lsp": "allow",
+    "doom_loop": "allow",
+    "skill": "allow"
+  },
+  "mcp": {
+    "servers": {
+      "browse": {
+        "type": "local",
+        "command": ["browse", "mcp"],
+        "timeout": {
+          "startup": 30000,
+          "catalog": 10000,
+          "execution": 120000
+        }
+      }
+    }
+  }
+}
+EOF
+chmod 600 "$config_home/opencode/opencode.json"
+
+cat >"$config_home/browse/config.json" <<'EOF'
+{"hostname":"0.0.0.0"}
+EOF
+chmod 600 "$config_home/browse/config.json"
+
+exec /usr/local/bin/sprig-entrypoint "$@"

@@ -1,0 +1,255 @@
+// biome-ignore-all lint/suspicious/noExplicitAny: Control-plane records are dynamically schema-validated domain projections.
+export type StudioConfig = {
+  endpoint: string;
+  token?: string | undefined;
+  actorName?: string | undefined;
+};
+
+export type StudioSession = {
+  authenticated: boolean;
+  demo: boolean;
+  mode?: string;
+  setupRequired?: boolean;
+  person?: {
+    id: string;
+    name: string;
+    title?: string;
+    role: string;
+    type: string;
+    financeAccess: boolean;
+  };
+  personas?: {
+    id: string;
+    name: string;
+    title?: string;
+    role: string;
+    type: string;
+    financeAccess: boolean;
+  }[];
+};
+
+export type StudioState = {
+  revision: number;
+  currentPersonId: string;
+  serverTime?: string;
+  studio: {
+    name: string;
+    timezone: string;
+    currency: string;
+    today: string;
+    timeLockedThrough?: string | null;
+  };
+  people: any[];
+  organizations: any[];
+  opportunities: any[];
+  projects: any[];
+  deliverables: any[];
+  assignments: any[];
+  reviews: any[];
+  sources: any[];
+  timeEntries: any[];
+  timers: any[];
+  weekReviews: any[];
+  changes: any[];
+  offers: any[];
+  invoices: any[];
+  invoicePayments?: any[];
+  events: any[];
+  activities: any[];
+  proposals?: any[];
+  contacts?: any[];
+  interactions?: any[];
+  timeOff?: any[];
+};
+
+const KEY = "studio-hub.connection";
+
+export function readStudioConfig(): StudioConfig {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) return { endpoint: defaultStudioEndpoint(), ...JSON.parse(raw) };
+  } catch {}
+  return { endpoint: defaultStudioEndpoint() };
+}
+
+export function writeStudioConfig(config: StudioConfig) {
+  localStorage.setItem(KEY, JSON.stringify(config));
+}
+
+export function clearStudioConfig() {
+  localStorage.removeItem(KEY);
+}
+
+export function defaultStudioEndpoint() {
+  if (
+    typeof window !== "undefined" &&
+    /^https?:$/.test(window.location.protocol)
+  ) {
+    const host = window.location.hostname;
+    if (
+      ["localhost", "127.0.0.1"].includes(host) ||
+      host.endsWith(".localhost")
+    )
+      return "/studio-api";
+  }
+  return "http://127.0.0.1:4181";
+}
+
+function join(endpoint: string, path: string) {
+  if (endpoint.startsWith("/")) return `${endpoint}${path}`;
+  return `${endpoint.replace(/\/$/, "")}${path}`;
+}
+
+export class StudioError extends Error {
+  status: number;
+  code?: string;
+  recovery?: string;
+  constructor(message: string, status: number, body?: any) {
+    super(message);
+    this.status = status;
+    this.code = body?.code;
+    this.recovery = body?.recovery;
+  }
+}
+
+export class StudioClient {
+  constructor(readonly config: StudioConfig) {}
+
+  async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const headers = new Headers(init.headers);
+    if (!headers.has("Content-Type") && init.body)
+      headers.set("Content-Type", "application/json");
+    if (this.config.token)
+      headers.set("Authorization", `Bearer ${this.config.token}`);
+    let response: Response;
+    try {
+      response = await fetch(join(this.config.endpoint, path), {
+        ...init,
+        headers,
+        credentials: "include",
+      });
+    } catch {
+      throw new StudioError(
+        `Could not reach the studio control plane at ${this.config.endpoint}.`,
+        0,
+      );
+    }
+    if (!response.ok) {
+      const body = await response.json().catch(() => undefined);
+      throw new StudioError(
+        body?.error ?? `Studio request failed (${response.status}).`,
+        response.status,
+        body,
+      );
+    }
+    return response.json() as Promise<T>;
+  }
+
+  session() {
+    return this.request<StudioSession>("/api/session");
+  }
+  state() {
+    return this.request<StudioState>("/api/state");
+  }
+  schema() {
+    return this.request<any>("/api/agent/schema");
+  }
+  agentRuns() {
+    return this.request<any[]>("/api/agent-runs");
+  }
+  agentWorkflows() {
+    return this.request<any[]>("/api/agent-runs/workflows");
+  }
+  startAgentRun(input: unknown) {
+    return this.request<any>("/api/agent-runs", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+  action(state: StudioState, action: string, payload: Record<string, unknown>) {
+    return this.request<StudioState>("/api/actions", {
+      method: "POST",
+      body: JSON.stringify({
+        action,
+        payload,
+        expectedRevision: state.revision,
+        idempotencyKey: `studio-hub-${crypto.randomUUID()}`,
+      }),
+    });
+  }
+}
+
+export async function signInForAgentToken(
+  endpoint: string,
+  input: {
+    email: string;
+    password: string;
+    name?: string;
+    scope?: "read" | "write";
+  },
+) {
+  const response = await fetch(join(endpoint, "/api/auth/agent-token"), {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email: input.email,
+      password: input.password,
+      name: input.name ?? "Studio Hub desktop",
+      scope: input.scope ?? "write",
+      expiresInDays: 90,
+    }),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok)
+    throw new StudioError(
+      body.error ?? "Studio sign-in failed.",
+      response.status,
+      body,
+    );
+  return body as {
+    token: string;
+    record: any;
+    user: { name: string; email: string };
+  };
+}
+
+export async function demoLogin(endpoint: string, personId: string) {
+  const response = await fetch(join(endpoint, "/api/demo-login"), {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ personId }),
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok)
+    throw new StudioError(
+      body.error ?? "Demo sign-in failed.",
+      response.status,
+      body,
+    );
+  return body;
+}
+
+export const money = (cents: number | null | undefined, currency = "USD") =>
+  cents == null
+    ? "Unknown"
+    : new Intl.NumberFormat("en-US", {
+        style: "currency",
+        currency,
+        maximumFractionDigits: 0,
+      }).format(cents / 100);
+
+export const shortDate = (value?: string | null) => {
+  if (!value) return "Undated";
+  const date = new Date(value.includes("T") ? value : `${value}T12:00:00`);
+  return Number.isNaN(date.getTime())
+    ? value
+    : new Intl.DateTimeFormat("en-US", {
+        month: "short",
+        day: "numeric",
+      }).format(date);
+};
+
+export const hours = (value: number | null | undefined) =>
+  value == null ? "Unknown" : `${Number(value.toFixed(1))}h`;

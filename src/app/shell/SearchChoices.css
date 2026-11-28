@@ -1,0 +1,641 @@
+@layer components {
+  .search-palette {
+    --search-palette-outset: var(--space-2);
+    --search-palette-results-max: min(
+      55vh,
+      calc(100dvh - var(--dialog-top) - 8rem)
+    );
+    min-width: 0;
+  }
+
+  .search-palette-author-prefix {
+    display: flex;
+    gap: var(--space-1);
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 45%;
+  }
+
+  /* Each filter keeps the hue of what it names: people, conversations and
+     agents as their results show them, dates orange. A chosen filter leads
+     with its dot; Ask keeps its icon in the same hue. */
+  .search-palette [data-operator="from"] {
+    --filter-fill: var(--surface-categorical-green);
+    --filter-fill-hover: var(--surface-categorical-green-hover);
+    --filter-ink: var(--text-categorical-green);
+    --filter-dot: var(--icon-categorical-green);
+  }
+  .search-palette [data-operator="in"] {
+    --filter-fill: var(--surface-categorical-blue);
+    --filter-fill-hover: var(--surface-categorical-blue-hover);
+    --filter-ink: var(--text-categorical-blue);
+    --filter-dot: var(--icon-categorical-blue);
+  }
+  .search-palette
+    :is(
+      [data-operator="during"],
+      [data-operator="before"],
+      [data-operator="after"],
+      [data-operator="on"]
+    ) {
+    --filter-dot: var(--icon-categorical-orange);
+  }
+  .search-palette [data-operator="ask"] {
+    --filter-dot: var(--icon-categorical-amber);
+  }
+  .search-peek-filter-icon {
+    color: var(--filter-dot);
+  }
+
+  .search-palette-scope-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-bottom: var(--space-2);
+  }
+
+  .search-palette-scope {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    border: 1px solid var(--border-standard);
+    border-radius: var(--radius-chip);
+    padding: var(--space-1) var(--space-2);
+    background: var(--affordance-subtle);
+    color: var(--text-standard);
+    font: inherit;
+    font-size: var(--text-body-sm);
+    cursor: pointer;
+  }
+
+  .search-palette-scroll {
+    max-height: var(--search-palette-results-max);
+    overflow-y: auto;
+    /* Align heading and icon slots; keep room for keyboard focus rings. */
+    margin-block: var(--space-2) 0;
+    margin-inline: calc(-1 * var(--space-1));
+    padding: var(--space-1) var(--space-1) var(--space-3);
+  }
+
+  .search-palette-results {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-6);
+  }
+
+  .search-palette-group .navigation-section-heading {
+    padding-inline: var(--space-3);
+    min-height: calc(var(--space-6) + var(--space-1));
+  }
+
+  .search-palette-group .navigation-item {
+    min-height: 2.75rem;
+    transition: none;
+  }
+
+  .search-palette-group-empty,
+  .search-palette-status,
+  .search-palette-footer {
+    padding-inline: var(--space-control-inset);
+  }
+
+  /* A footer stays below the results, outside their scrollport, and takes
+     its room from them so both fit the dialog. */
+  .search-palette[data-search-footer] {
+    --search-palette-results-max: min(
+      55vh,
+      calc(100dvh - var(--dialog-top) - 13rem)
+    );
+  }
+  .search-palette-footer {
+    padding-block: var(--space-2) var(--space-3);
+  }
+
+  .search-palette-group-empty {
+    margin: var(--space-1) 0;
+    color: var(--text-subtle);
+    font-size: var(--text-body-sm);
+  }
+
+  @media (max-width: 480px) {
+    .search-palette {
+      --search-palette-outset: var(--space-2);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .search-palette-group .navigation-item {
+      transition: none;
+    }
+  }
+}
+
+@layer utilities {
+  .search-palette-group .navigation-section-label {
+    color: var(--text-unavailable);
+    font-size: var(--text-body-sm);
+    line-height: var(--text-body-sm--line-height);
+    letter-spacing: var(--text-body-sm--letter-spacing);
+    font-weight: var(--type-weight-normal);
+  }
+}
+
+@layer components {
+  .search-palette-centered {
+    display: grid;
+    flex: 1;
+    place-content: center;
+    justify-items: center;
+    gap: var(--space-1);
+    padding: var(--space-4);
+    color: var(--text-subtle);
+    font-size: var(--text-body-sm);
+    line-height: var(--text-body-sm--line-height);
+    text-align: center;
+  }
+  .search-palette-centered > :first-child {
+    color: var(--text-secondary);
+  }
+
+  .search-palette-height {
+    position: relative;
+    overflow: clip;
+    margin-top: var(--space-2);
+  }
+  .search-palette-height::after {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: var(--space-2);
+    background: linear-gradient(to bottom, var(--surface-panel), transparent);
+    pointer-events: none;
+  }
+  .search-palette:is([data-search-footer], [data-search-peek])
+    .search-palette-height::before {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: var(--space-2);
+    background: linear-gradient(to top, var(--surface-panel), transparent);
+    pointer-events: none;
+    z-index: 1;
+  }
+  .search-palette-height[data-measured] {
+    transition: height 180ms ease-in-out;
+  }
+  .search-palette-height > .search-palette-scroll {
+    margin-block: 0;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .search-palette-height[data-measured] {
+      transition: none;
+    }
+  }
+}
+
+@layer components {
+  .settings-search-highlight {
+    animation: settings-search-highlight calc(var(--duration-settle) * 5)
+      ease-out;
+  }
+  @keyframes settings-search-highlight {
+    0%,
+    35% {
+      background-color: var(--affordance-selected);
+    }
+    100% {
+      background-color: transparent;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .settings-search-highlight {
+      animation-timing-function: steps(1, end);
+    }
+  }
+}
+
+@layer components {
+  /* A row's count: an icon and a number, quiet at the row's end. Its width
+     is held before the count arrives, enough for "1,234". */
+  .search-palette-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-1);
+    min-inline-size: 8ch;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@layer components {
+  /* Peek: results beside a preview of the highlighted row and a rail of
+     their groups. Narrow palettes keep the single column. The results fill
+     what the field, hints, footer and key line leave of the dialog. */
+  .search-palette[data-search-peek] {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+  /* Each kind of result keeps one hue, from the palette's soft fill and its
+     readable ink, so a group reads at a glance. Pages and messages stay
+     neutral. */
+  .search-palette[data-search-peek] [data-tone] {
+    --peek-fill: var(--affordance-subtle);
+    --peek-ink: var(--text-secondary);
+  }
+  .search-palette[data-search-peek] [data-tone="channel"] {
+    --peek-fill: var(--surface-categorical-blue);
+    --peek-ink: var(--icon-categorical-blue);
+  }
+  .search-palette[data-search-peek] [data-tone="person"] {
+    --peek-fill: var(--surface-categorical-green);
+    --peek-ink: var(--icon-categorical-green);
+  }
+  .search-palette[data-search-peek] [data-tone="chat"] {
+    --peek-fill: var(--surface-categorical-purple);
+    --peek-ink: var(--icon-categorical-purple);
+  }
+  .search-palette[data-search-peek] [data-tone="agent"] {
+    --peek-fill: var(--surface-categorical-amber);
+    --peek-ink: var(--icon-categorical-amber);
+  }
+  .search-palette[data-search-peek] [data-tone="plugin"] {
+    --peek-fill: var(--surface-categorical-orange);
+    --peek-ink: var(--icon-categorical-orange);
+  }
+  .search-peek-tile {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: var(--space-6);
+    height: var(--space-6);
+    border-radius: calc(var(--radius-chip) - var(--space-1));
+    background: var(--peek-fill, var(--affordance-subtle));
+    color: var(--peek-ink, var(--text-secondary));
+  }
+  .search-peek-tile[data-size="large"] {
+    width: var(--size-control);
+    height: var(--size-control);
+    border-radius: var(--radius-chip);
+  }
+  /* Rows with their own controls draw their icon in the preference row's
+     slot; it takes the same tile, so the icon column reads as one set. */
+  .search-palette[data-search-peek]
+    .search-palette-group[data-tone]
+    .buzz-preference-row-icon {
+    justify-content: center;
+    border-radius: calc(var(--radius-chip) - var(--space-1));
+    background: var(--peek-fill);
+    color: var(--peek-ink);
+  }
+  .search-palette[data-search-peek]
+    .search-palette-group[data-tone]
+    .buzz-preference-row-icon
+    > svg {
+    width: 0.9375rem;
+    height: 0.9375rem;
+  }
+  .search-palette[data-search-peek]
+    .search-palette-group[data-tone]
+    .buzz-preference-row[data-disabled]
+    .buzz-preference-row-icon {
+    color: var(--text-unavailable);
+  }
+  .search-palette[data-search-peek]
+    :is(
+      .search-palette-group[data-tone] .search-row-icon,
+      .search-row-icon[data-tone]
+    )[data-tile] {
+    border-radius: calc(var(--radius-chip) - var(--space-1));
+    background: var(--peek-fill);
+    color: var(--peek-ink);
+  }
+
+  /* Group headings: name, count and why it ranks there, on one line,
+     so a reason that changes as results land never pushes the rows down.
+     The reason gives way first. */
+  .search-palette[data-search-peek] .navigation-section-label {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .search-peek-group-label,
+  .search-peek-why {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .search-peek-why {
+    flex: 0 100 auto;
+  }
+  .search-peek-group-label {
+    color: var(--text-standard);
+  }
+  .search-peek-count {
+    color: var(--text-subtle);
+    font-variant-numeric: tabular-nums;
+  }
+  .search-peek-why {
+    color: var(--text-subtle);
+    font-size: var(--text-caption);
+  }
+  .search-peek-reranked {
+    flex: none;
+    color: var(--text-subtle);
+  }
+  .search-palette-group .navigation-section-heading[data-search-cut] {
+    position: sticky;
+    /* Over the scroller's top padding, so no row shows above it. */
+    top: calc(-1 * var(--space-1));
+    z-index: 1;
+    background: var(--surface-panel);
+  }
+  /* A row the keyboard reveals stops below its pinned heading. */
+  .navigation-section-heading[data-search-cut]
+    + .navigation-section-rows
+    :is([data-search-result], .search-control-row) {
+    scroll-margin-top: var(--size-row);
+  }
+
+  /* virtua places each drawn row itself, outside the rows' flex gap, so
+     each keeps that gap below it, inside the content box virtua measures. */
+  .search-palette-virtual > * > *::after {
+    content: "";
+    display: block;
+    block-size: 1px;
+  }
+
+  /* Full-width dividers frame the inset results and preview. */
+  .search-peek-workspace {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    grid-template-columns: minmax(0, 64fr) minmax(0, 40fr);
+    column-gap: var(--space-3);
+    grid-template-rows: auto minmax(0, 1fr);
+    overflow: clip;
+    margin-inline: calc(-1 * var(--dialog-padding));
+    border-block: 1px solid var(--border-standard);
+    padding-inline: var(--dialog-padding);
+  }
+  .search-peek-body {
+    display: flex;
+    grid-column: 1;
+    grid-row: 2;
+    min-width: 0;
+  }
+  .search-peek-workspace .search-palette-height {
+    margin-top: 0;
+  }
+  .search-peek-workspace .search-palette-scroll {
+    margin-inline: 0;
+  }
+  .search-peek-body,
+  .search-palette[data-search-peek] .search-palette-height,
+  .search-palette[data-search-peek] .search-palette-scroll {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    max-height: none;
+  }
+  .search-palette[data-search-peek] .search-palette-height {
+    display: flex;
+    flex-direction: column;
+  }
+  .search-peek-side {
+    display: flex;
+    grid-column: 2;
+    grid-row: 2;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    margin-block: var(--space-3);
+    overflow: clip;
+    border-radius: var(--radius-control);
+    background: var(--surface-inset-subtle);
+  }
+  .search-peek-preview {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--space-4);
+  }
+  .search-peek-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+  .search-peek-summary {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    border-bottom: 1px solid var(--border-standard);
+    padding-bottom: var(--space-4);
+  }
+  .search-peek-head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+  }
+  .search-peek-title {
+    color: var(--text-standard);
+  }
+  .search-peek-about {
+    margin: 0;
+    color: var(--text-secondary);
+  }
+  .search-peek-lines {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .search-peek-line {
+    min-width: 0;
+    border-radius: var(--radius-row);
+  }
+  .search-peek-line[data-hit] {
+    /* A hit scrolled into view keeps the last line of the one before it:
+       the gap, that line's padding and one line of its text. */
+    scroll-margin-top: var(--space-8);
+    background: var(--affordance-message-highlight);
+  }
+  .search-peek-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 14;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
+  /* Neighbours keep to one line, so the room held for them while they load
+     is the room they take. */
+  .search-peek-line[data-context] .search-peek-text {
+    -webkit-line-clamp: 1;
+  }
+  .search-peek-line[data-slot] {
+    visibility: hidden;
+  }
+  .search-peek-empty {
+    margin: 0;
+    color: var(--text-subtle);
+    font-size: var(--text-body-sm);
+  }
+
+  /* Keep search controls separate from the results workspace. */
+  .search-palette[data-search-peek] .search-palette-controls {
+    flex: none;
+    padding-bottom: var(--space-3);
+  }
+  /* Group filters span the results and the preview below them. */
+  .search-peek-rail {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    grid-column: 1 / -1;
+    grid-row: 1;
+    flex: none;
+    min-width: 0;
+    margin: 0;
+    border: 0;
+    padding: var(--space-2) var(--space-3);
+    padding-top: calc(var(--dialog-padding) + var(--space-3));
+  }
+  .search-peek-filter-dot {
+    flex: none;
+    width: var(--space-2);
+    height: var(--space-2);
+    border-radius: var(--radius-pill);
+    background: var(--peek-ink);
+  }
+  .search-peek-hints {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: calc(var(--space-6) + var(--space-1));
+    margin-top: var(--space-2);
+    /* Chip edges line up with the typed text and the rows' icons. */
+    padding-inline: var(--space-3);
+  }
+  .search-peek-start {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    white-space: nowrap;
+  }
+  .search-peek-note {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin: var(--space-2) 0 0;
+    border-radius: var(--radius-row);
+    padding: var(--space-2) var(--space-3);
+    background: var(--surface-inset);
+  }
+  .search-peek-note code {
+    font-family: var(--font-mono);
+  }
+
+  /* Filters overhangs the field as Clear does, so the field keeps its
+     height. */
+  /* Chosen filters lead the field. Long names shorten rather than
+     squeeze the typed text out. */
+  .search-palette-author-prefix > * {
+    flex-shrink: 1;
+  }
+  .search-filter-chip-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* The dot matches the filter's row in the guide. */
+  .search-filter-dot {
+    flex: none;
+    width: var(--space-1h);
+    height: var(--space-1h);
+    border-radius: var(--radius-pill);
+    background: var(--filter-dot, var(--icon-subtle));
+  }
+
+  /* A guide pill's dot, in its filter's hue. */
+  .search-guide-dot {
+    fill: var(--filter-dot, var(--icon-subtle));
+  }
+  .search-guide-examples {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  /* Example rows keep their text in line with the headings; their hover
+     and focus fill reach past it. */
+  .search-guide-tries {
+    display: flex;
+    flex-direction: column;
+    margin-inline: calc(-1 * var(--space-2));
+  }
+  .search-peek-keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-4);
+    margin-inline: calc(-1 * var(--dialog-padding));
+    padding: var(--space-3) calc(var(--dialog-padding) + var(--space-3));
+    background: var(--surface-inset-subtle);
+  }
+  .search-peek-keys kbd,
+  .search-peek-start kbd {
+    display: inline-block;
+    min-width: 1.4em;
+    margin-inline-end: var(--space-1);
+    border: 1px solid var(--border-standard);
+    border-radius: 0.3125rem;
+    padding: 0 var(--space-1);
+    font: inherit;
+    font-size: var(--text-caption);
+    text-align: center;
+  }
+  /* SearchChoices drops the preview at this width too. */
+  @media (max-width: 760px) {
+    .search-peek-workspace {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .search-peek-body {
+      display: flex;
+      flex-direction: column;
+    }
+    .search-peek-keys {
+      display: none;
+    }
+  }
+}
+
+/* Over MatchedLabel's underline and the row's one-line truncation, both
+   utilities, inside Peek only. */
+@layer utilities {
+  .search-palette[data-search-peek] .search-match {
+    border-radius: 0.1875rem;
+    background: var(--surface-search-match);
+    box-shadow: 0 0 0 1px var(--surface-search-match);
+    color: var(--text-search-match);
+    text-decoration: none;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+  .search-palette[data-search-peek]
+    .search-palette-group[data-tone="message"]
+    .navigation-item-label
+    > span:first-child {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+}

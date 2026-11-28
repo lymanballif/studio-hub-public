@@ -1,0 +1,148 @@
+#!/usr/bin/env node
+// Studio cloud provider bridge: one JSON request on stdin, one response on stdout.
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+function configFile() {
+  const file = path.join(os.homedir(), ".config", "studio-hub", "hetzner.json");
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return {};
+  }
+}
+function providerConfig(request) {
+  const saved = configFile();
+  const given =
+    request.provider_config && typeof request.provider_config === "object"
+      ? request.provider_config
+      : {};
+  const text = (value) => String(value ?? "").trim();
+  return {
+    host: text(given.host || process.env.STUDIO_HETZNER_HOST || saved.host),
+    user: text(given.user || process.env.STUDIO_HETZNER_USER || saved.user || "studio"),
+    image: text(given.image || saved.image),
+    inactivity_seconds: given.inactivity_seconds || saved.inactivity_seconds || 7200,
+  };
+}
+function fail(error) {
+  return { ok: false, error };
+}
+function respond(request) {
+  if (request.op === "info") {
+    return {
+      ok: true,
+      name: "hetzner",
+      version: "0.2.0",
+      protocol_version: 1,
+      description:
+        "Runs Studio cloud agents as Docker containers on a Hetzner server through SSH",
+      config_schema: {
+        type: "object",
+        properties: {
+          host: {
+            type: "string",
+            title: "Server host",
+            description:
+              "Public hostname or IP of the Hetzner server. Can also be saved in ~/.config/studio-hub/hetzner.json.",
+          },
+          user: { type: "string", title: "SSH user", default: "studio" },
+          image: {
+            type: "string",
+            title: "Agent image",
+            default:
+              "ghcr.io/block/buzz-sprig:sha-6530b58@sha256:17facfc7608d8ddb33bc056c9aaba1098f4ef6abe5655702fbfd7584d1f74d76",
+          },
+          inactivity_seconds: {
+            type: "number",
+            title: "Stop after idle seconds",
+            default: 7200,
+          },
+        },
+        additionalProperties: true,
+      },
+    };
+  }
+  const operations = new Set([
+    "provision",
+    "activate",
+    "profile",
+    "instructions_get",
+    "instructions_set",
+    "remove",
+  ]);
+  if (!operations.has(request.op))
+    return fail(`could not understand the request: unsupported op ${JSON.stringify(request.op)}`);
+  const config = providerConfig(request);
+  const validHost = /^[A-Za-z0-9.-]+$/.test(config.host);
+  const validUser = /^[A-Za-z_][A-Za-z0-9_-]*$/.test(config.user);
+  if (!validHost)
+    return fail("set STUDIO_HETZNER_HOST or host in ~/.config/studio-hub/hetzner.json");
+  if (!validUser) return fail("the Hetzner SSH user must be a POSIX user name");
+  return new Promise((resolve) => {
+    const forwarded = { ...request, provider_config: config };
+    const ssh = spawn(
+      "ssh",
+      [
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=10",
+        `${config.user}@${config.host}`,
+        "/opt/studio-hub/deploy/hetzner/remote-agent-deploy",
+      ],
+      { stdio: ["pipe", "pipe", "pipe"] },
+    );
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    const timer = setTimeout(() => {
+      settled = true;
+      ssh.kill("SIGKILL");
+      resolve(fail("the Hetzner provider timed out"));
+    }, 240000);
+    ssh.stdout.on("data", (data) => {
+      stdout += data;
+    });
+    ssh.stderr.on("data", (data) => {
+      stderr += data;
+    });
+    ssh.on("error", (error) => {
+      clearTimeout(timer);
+      if (!settled) resolve(fail(`could not reach the Hetzner server over SSH: ${error.message}`));
+    });
+    ssh.on("close", (code) => {
+      clearTimeout(timer);
+      if (settled) return;
+      const lines = stdout.trim().split("\n").filter(Boolean);
+      for (const line of lines.reverse()) {
+        try {
+          const parsed = JSON.parse(line);
+          if (typeof parsed.ok === "boolean") return resolve(parsed);
+        } catch {}
+      }
+      const detail = (stderr || stdout || `exit ${code}`).trim().slice(0, 2000);
+      resolve(fail(`the Hetzner agent provider failed: ${detail}`));
+    });
+    ssh.stdin.end(JSON.stringify(forwarded));
+  });
+}
+
+let input = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (data) => {
+  input += data;
+});
+process.stdin.on("end", async () => {
+  let request;
+  try {
+    request = JSON.parse(input);
+  } catch (error) {
+    request = null;
+    console.log(JSON.stringify(fail(`request is not valid JSON: ${error.message}`)));
+    return;
+  }
+  console.log(JSON.stringify(await respond(request)));
+});
