@@ -678,6 +678,7 @@ function Work({
     : (deliverables[0]?.id ?? "");
   const me = state.currentPersonId;
 
+  const canOrderCards = person(state, me)?.type !== "Contractor";
   const moveCard = (
     id: string,
     status: string,
@@ -687,8 +688,8 @@ function Work({
     act("assignment.move", {
       id,
       status,
-      ...(beforeId ? { beforeId } : {}),
-      ...(afterId ? { afterId } : {}),
+      ...(canOrderCards && beforeId ? { beforeId } : {}),
+      ...(canOrderCards && afterId ? { afterId } : {}),
     });
 
   const finishDrag = () => {
