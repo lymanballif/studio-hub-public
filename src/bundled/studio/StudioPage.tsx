@@ -801,109 +801,107 @@ function Work({
             ),
           );
           return (
-            <>
-              <section
-                className={cx([
-                  styles.boardColumn,
-                  dropColumn === status ? styles.boardColumnDrop : undefined,
-                ])}
-                key={status}
-                onDragOver={(event) => {
-                  if (
-                    event.dataTransfer.types.includes("text/studio-assignment")
-                  ) {
-                    event.preventDefault();
-                    event.dataTransfer.dropEffect = "move";
-                    setDropColumn(status);
-                  }
-                }}
-                onDrop={(event) => dropOnColumn(event, status, items)}
-                aria-label={`${status} assignments`}
-              >
-                <h3>
-                  {status}
-                  <Badge>{items.length}</Badge>
-                </h3>
-                {items.map((assignment) => {
-                  const index = statuses.indexOf(status);
-                  const previousStatus = index > 0 ? statuses[index - 1] : null;
-                  const nextStatus = index < 2 ? statuses[index + 1] : null;
-                  return (
-                    <article
-                      className={cx([
-                        styles.card,
-                        draggingId === assignment.id
-                          ? styles.cardDragging
-                          : undefined,
-                      ])}
-                      key={assignment.id}
-                      draggable
-                      onDragStart={(event) => {
-                        event.dataTransfer.setData(
+            <section
+              className={cx([
+                styles.boardColumn,
+                dropColumn === status ? styles.boardColumnDrop : undefined,
+              ])}
+              key={status}
+              onDragOver={(event) => {
+                if (
+                  event.dataTransfer.types.includes("text/studio-assignment")
+                ) {
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = "move";
+                  setDropColumn(status);
+                }
+              }}
+              onDrop={(event) => dropOnColumn(event, status, items)}
+              aria-label={`${status} assignments`}
+            >
+              <h3>
+                {status}
+                <Badge>{items.length}</Badge>
+              </h3>
+              {items.map((assignment) => {
+                const index = statuses.indexOf(status);
+                const previousStatus = index > 0 ? statuses[index - 1] : null;
+                const nextStatus = index < 2 ? statuses[index + 1] : null;
+                return (
+                  <article
+                    className={cx([
+                      styles.card,
+                      draggingId === assignment.id
+                        ? styles.cardDragging
+                        : undefined,
+                    ])}
+                    key={assignment.id}
+                    draggable
+                    onDragStart={(event) => {
+                      event.dataTransfer.setData(
+                        "text/studio-assignment",
+                        assignment.id,
+                      );
+                      event.dataTransfer.effectAllowed = "move";
+                      setDraggingId(assignment.id);
+                    }}
+                    onDragEnd={finishDrag}
+                    onDragOver={(event) => {
+                      if (
+                        event.dataTransfer.types.includes(
                           "text/studio-assignment",
-                          assignment.id,
-                        );
-                        event.dataTransfer.effectAllowed = "move";
-                        setDraggingId(assignment.id);
-                      }}
-                      onDragEnd={finishDrag}
-                      onDragOver={(event) => {
-                        if (
-                          event.dataTransfer.types.includes(
-                            "text/studio-assignment",
-                          )
-                        ) {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          event.dataTransfer.dropEffect = "move";
-                          setDropColumn(status);
-                        }
-                      }}
-                      onDrop={(event) =>
-                        dropOnCard(event, status, items, assignment)
+                        )
+                      ) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        event.dataTransfer.dropEffect = "move";
+                        setDropColumn(status);
                       }
-                    >
-                      <strong>{assignment.title}</strong>
-                      <span>{project(state, assignment.projectId)?.name}</span>
-                      <small>
-                        {person(state, assignment.makerId)?.name} ·{" "}
-                        {shortDate(assignment.dueDate)} ·{" "}
-                        {hours(assignment.remainingHours)} left
-                      </small>
-                      {assignment.blocker && (
-                        <p className={styles.blocker}>{assignment.blocker}</p>
+                    }}
+                    onDrop={(event) =>
+                      dropOnCard(event, status, items, assignment)
+                    }
+                  >
+                    <strong>{assignment.title}</strong>
+                    <span>{project(state, assignment.projectId)?.name}</span>
+                    <small>
+                      {person(state, assignment.makerId)?.name} ·{" "}
+                      {shortDate(assignment.dueDate)} ·{" "}
+                      {hours(assignment.remainingHours)} left
+                    </small>
+                    {assignment.blocker && (
+                      <p className={styles.blocker}>{assignment.blocker}</p>
+                    )}
+                    <div className={styles.cardActions}>
+                      {index > 0 && (
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            previousStatus &&
+                            void moveCard(assignment.id, previousStatus)
+                          }
+                        >
+                          Back
+                        </Button>
                       )}
-                      <div className={styles.cardActions}>
-                        {index > 0 && (
-                          <Button
-                            size="sm"
-                            onClick={() =>
-                              previousStatus &&
-                              void moveCard(assignment.id, previousStatus)
-                            }
-                          >
-                            Back
-                          </Button>
-                        )}
-                        {index < 2 && (
-                          <Button
-                            size="sm"
-                            variant="prominent"
-                            onClick={() =>
-                              nextStatus &&
-                              void moveCard(assignment.id, nextStatus)
-                            }
-                          >
-                            Advance
-                          </Button>
-                        )}
-                      </div>
-                    </article>
-                  );
-                })}
-                {!items.length && <EmptyRow text="Drop cards here" />}
-              </section>
-            </>
+                      {index < 2 && (
+                        <Button
+                          size="sm"
+                          variant="prominent"
+                          onClick={() =>
+                            nextStatus &&
+                            void moveCard(assignment.id, nextStatus)
+                          }
+                        >
+                          Advance
+                        </Button>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+              {!items.length && <EmptyRow text="Drop cards here" />}
+            </section>
           );
         })}
       </div>
