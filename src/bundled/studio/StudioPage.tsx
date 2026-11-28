@@ -1,5 +1,11 @@
 // biome-ignore-all lint/suspicious/noExplicitAny: Control-plane records are dynamically schema-validated domain projections.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  type DragEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import {
   clearStudioConfig,
   defaultStudioEndpoint,
@@ -631,6 +637,27 @@ function AssignmentRow({
   );
 }
 
+function assignmentOrderKey(assignment: any): string {
+  if (assignment.boardOrder) return assignment.boardOrder;
+  return `V${Array.from(String(assignment.id))
+    .map((char) => (char.codePointAt(0) ?? 0).toString(16).padStart(6, "0"))
+    .join("")}V`;
+}
+
+function compareAssignments(a: any, b: any) {
+  const left = assignmentOrderKey(a);
+  const right = assignmentOrderKey(b);
+  return left < right
+    ? -1
+    : left > right
+      ? 1
+      : String(a.id).localeCompare(String(b.id));
+}
+
+function orderedAssignments(assignments: any[]) {
+  return [...assignments].sort(compareAssignments);
+}
+
 function Work({
   state,
   act,
@@ -640,6 +667,8 @@ function Work({
 }) {
   const [title, setTitle] = useState("");
   const [projectId, setProjectId] = useState(state.projects[0]?.id ?? "");
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dropColumn, setDropColumn] = useState<string | null>(null);
   const deliverables = state.deliverables.filter(
     (d) => d.projectId === projectId,
   );
@@ -648,6 +677,60 @@ function Work({
     ? deliverableId
     : (deliverables[0]?.id ?? "");
   const me = state.currentPersonId;
+
+  const moveCard = (
+    id: string,
+    status: string,
+    beforeId: string | null = null,
+    afterId: string | null = null,
+  ) =>
+    act("assignment.move", {
+      id,
+      status,
+      ...(beforeId ? { beforeId } : {}),
+      ...(afterId ? { afterId } : {}),
+    });
+
+  const finishDrag = () => {
+    setDraggingId(null);
+    setDropColumn(null);
+  };
+
+  const dropOnColumn = (
+    event: DragEvent<HTMLElement>,
+    status: string,
+    items: any[],
+  ) => {
+    event.preventDefault();
+    const id = event.dataTransfer.getData("text/studio-assignment");
+    if (!id) return finishDrag();
+    const ordered = orderedAssignments(items);
+    void moveCard(id, status, null, ordered.at(-1)?.id ?? null).finally(
+      finishDrag,
+    );
+  };
+
+  const dropOnCard = (
+    event: DragEvent<HTMLElement>,
+    status: string,
+    items: any[],
+    target: any,
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const id = event.dataTransfer.getData("text/studio-assignment");
+    if (!id || id === target.id) return finishDrag();
+    const ordered = orderedAssignments(items);
+    const targetIndex = ordered.findIndex((item) => item.id === target.id);
+    const rect = event.currentTarget.getBoundingClientRect();
+    const insertBefore = event.clientY < rect.top + rect.height / 2;
+    const before = insertBefore ? target : ordered[targetIndex + 1];
+    const after = insertBefore ? ordered[targetIndex - 1] : target;
+    void moveCard(id, status, before?.id ?? null, after?.id ?? null).finally(
+      finishDrag,
+    );
+  };
+
   return (
     <div className={styles.stack}>
       <Section title="Capture work">
@@ -709,65 +792,118 @@ function Work({
           </Button>
         </div>
       </Section>
+      <Notice text="Drag cards within or across columns to reorder them. Back and Advance remain available for keyboard and precise lifecycle movement." />
       <div className={styles.board}>
         {statuses.map((status) => {
-          const items = state.assignments.filter(
-            (a) => a.status === status && !a.abandoned,
+          const items = orderedAssignments(
+            state.assignments.filter(
+              (a) => a.status === status && !a.abandoned,
+            ),
           );
           return (
-            <section className={styles.boardColumn} key={status}>
-              <h3>
-                {status}
-                <Badge>{items.length}</Badge>
-              </h3>
-              {items.map((assignment) => {
-                const index = statuses.indexOf(status);
-                return (
-                  <article className={styles.card} key={assignment.id}>
-                    <strong>{assignment.title}</strong>
-                    <span>{project(state, assignment.projectId)?.name}</span>
-                    <small>
-                      {person(state, assignment.makerId)?.name} ·{" "}
-                      {shortDate(assignment.dueDate)} ·{" "}
-                      {hours(assignment.remainingHours)} left
-                    </small>
-                    {assignment.blocker && (
-                      <p className={styles.blocker}>{assignment.blocker}</p>
-                    )}
-                    <div className={styles.cardActions}>
-                      {index > 0 && (
-                        <Button
-                          size="sm"
-                          onClick={() =>
-                            void act("assignment.move", {
-                              id: assignment.id,
-                              status: statuses[index - 1],
-                            })
-                          }
-                        >
-                          Back
-                        </Button>
+            <>
+              <section
+                className={cx([
+                  styles.boardColumn,
+                  dropColumn === status ? styles.boardColumnDrop : undefined,
+                ])}
+                key={status}
+                onDragOver={(event) => {
+                  if (
+                    event.dataTransfer.types.includes("text/studio-assignment")
+                  ) {
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = "move";
+                    setDropColumn(status);
+                  }
+                }}
+                onDrop={(event) => dropOnColumn(event, status, items)}
+                aria-label={`${status} assignments`}
+              >
+                <h3>
+                  {status}
+                  <Badge>{items.length}</Badge>
+                </h3>
+                {items.map((assignment) => {
+                  const index = statuses.indexOf(status);
+                  const previousStatus = index > 0 ? statuses[index - 1] : null;
+                  const nextStatus = index < 2 ? statuses[index + 1] : null;
+                  return (
+                    <article
+                      className={cx([
+                        styles.card,
+                        draggingId === assignment.id
+                          ? styles.cardDragging
+                          : undefined,
+                      ])}
+                      key={assignment.id}
+                      draggable
+                      onDragStart={(event) => {
+                        event.dataTransfer.setData(
+                          "text/studio-assignment",
+                          assignment.id,
+                        );
+                        event.dataTransfer.effectAllowed = "move";
+                        setDraggingId(assignment.id);
+                      }}
+                      onDragEnd={finishDrag}
+                      onDragOver={(event) => {
+                        if (
+                          event.dataTransfer.types.includes(
+                            "text/studio-assignment",
+                          )
+                        ) {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          event.dataTransfer.dropEffect = "move";
+                          setDropColumn(status);
+                        }
+                      }}
+                      onDrop={(event) =>
+                        dropOnCard(event, status, items, assignment)
+                      }
+                    >
+                      <strong>{assignment.title}</strong>
+                      <span>{project(state, assignment.projectId)?.name}</span>
+                      <small>
+                        {person(state, assignment.makerId)?.name} ·{" "}
+                        {shortDate(assignment.dueDate)} ·{" "}
+                        {hours(assignment.remainingHours)} left
+                      </small>
+                      {assignment.blocker && (
+                        <p className={styles.blocker}>{assignment.blocker}</p>
                       )}
-                      {index < 2 && (
-                        <Button
-                          size="sm"
-                          variant="prominent"
-                          onClick={() =>
-                            void act("assignment.move", {
-                              id: assignment.id,
-                              status: statuses[index + 1],
-                            })
-                          }
-                        >
-                          Advance
-                        </Button>
-                      )}
-                    </div>
-                  </article>
-                );
-              })}
-              {!items.length && <EmptyRow text="No cards" />}
-            </section>
+                      <div className={styles.cardActions}>
+                        {index > 0 && (
+                          <Button
+                            size="sm"
+                            onClick={() =>
+                              previousStatus &&
+                              void moveCard(assignment.id, previousStatus)
+                            }
+                          >
+                            Back
+                          </Button>
+                        )}
+                        {index < 2 && (
+                          <Button
+                            size="sm"
+                            variant="prominent"
+                            onClick={() =>
+                              nextStatus &&
+                              void moveCard(assignment.id, nextStatus)
+                            }
+                          >
+                            Advance
+                          </Button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+                {!items.length && <EmptyRow text="Drop cards here" />}
+              </section>
+            </>
           );
         })}
       </div>
