@@ -696,6 +696,35 @@ function Work({
     setDropColumn(null);
   };
 
+  const destinationAnchors = (
+    column: HTMLElement | null,
+    items: any[],
+    draggedId: string,
+    clientY: number,
+  ) => {
+    const candidates = orderedAssignments(items).filter(
+      (item) => item.id !== draggedId,
+    );
+    const elements = Array.from(
+      column?.querySelectorAll<HTMLElement>("[data-assignment-id]") ?? [],
+    ).filter((element) => element.dataset.assignmentId !== draggedId);
+    let insertAt = candidates.length;
+    for (const element of elements) {
+      const rect = element.getBoundingClientRect();
+      if (clientY < rect.top + rect.height / 2) {
+        const index = candidates.findIndex(
+          (item) => item.id === element.dataset.assignmentId,
+        );
+        if (index >= 0) insertAt = index;
+        break;
+      }
+    }
+    return {
+      beforeId: candidates[insertAt]?.id ?? null,
+      afterId: candidates[insertAt - 1]?.id ?? null,
+    };
+  };
+
   const dropOnColumn = (
     event: DragEvent<HTMLElement>,
     status: string,
@@ -704,8 +733,13 @@ function Work({
     event.preventDefault();
     const id = event.dataTransfer.getData("text/studio-assignment");
     if (!id) return finishDrag();
-    const ordered = orderedAssignments(items);
-    void moveCard(id, status, null, ordered.at(-1)?.id ?? null).finally(
+    const anchors = destinationAnchors(
+      event.currentTarget,
+      items,
+      id,
+      event.clientY,
+    );
+    void moveCard(id, status, anchors.beforeId, anchors.afterId).finally(
       finishDrag,
     );
   };
@@ -720,13 +754,13 @@ function Work({
     event.stopPropagation();
     const id = event.dataTransfer.getData("text/studio-assignment");
     if (!id || id === target.id) return finishDrag();
-    const ordered = orderedAssignments(items);
-    const targetIndex = ordered.findIndex((item) => item.id === target.id);
-    const rect = event.currentTarget.getBoundingClientRect();
-    const insertBefore = event.clientY < rect.top + rect.height / 2;
-    const before = insertBefore ? target : ordered[targetIndex + 1];
-    const after = insertBefore ? ordered[targetIndex - 1] : target;
-    void moveCard(id, status, before?.id ?? null, after?.id ?? null).finally(
+    const anchors = destinationAnchors(
+      event.currentTarget.closest("section"),
+      items,
+      id,
+      event.clientY,
+    );
+    void moveCard(id, status, anchors.beforeId, anchors.afterId).finally(
       finishDrag,
     );
   };
@@ -836,6 +870,7 @@ function Work({
                         : undefined,
                     ])}
                     key={assignment.id}
+                    data-assignment-id={assignment.id}
                     draggable
                     onDragStart={(event) => {
                       event.dataTransfer.setData(
