@@ -1,0 +1,16 @@
+services:
+  control-plane:
+    ports: !reset []
+    networks:
+      - buzz-net
+      - edge
+  relay:
+    ports: !reset []
+    networks:
+      - buzz-net
+      - edge
+
+networks:
+  edge:
+    name: ${STUDIO_EDGE_NETWORK:?set STUDIO_EDGE_NETWORK}
+    external: true

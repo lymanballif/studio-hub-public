@@ -89,6 +89,8 @@ def prepare_browse_state(record):
         for base,dirs,files in os.walk(root):
             os.chown(base,1000,1000)
             for name in files: os.chown(os.path.join(base,name),1000,1000)
+        instructions=instructions_path(record['pubkey'])
+        if instructions.exists(): os.chown(instructions,1000,1000)
         return root,1000,1000
     return root,os.geteuid(),os.getegid()
 
