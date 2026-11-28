@@ -41,8 +41,26 @@ image_id=$(sudo docker image inspect --format '{{.Id}}' studio-cloud-agent:local
 printf '%s\n' "$image_id" | sudo tee /var/lib/studio-hub/agents/agent-image >/dev/null
 sudo chown "$(id -u):$(id -g)" /var/lib/studio-hub/agents/agent-image
 cd /opt/studio-hub/deploy/hetzner
-if sudo docker compose -f compose.yml -f compose.edge.yml config --quiet >/dev/null 2>&1; then
+probe_file=$(mktemp)
+cat >"$probe_file" <<'PROBE'
+services:
+  probe:
+    image: alpine
+    environment:
+      STUDIO_EDGE_NETWORK: ${STUDIO_EDGE_NETWORK:-}
+PROBE
+probe_config=$(sudo docker compose -f "$probe_file" config --format json 2>/dev/null || true)
+rm -f "$probe_file"
+edge_network=$(printf '%s' "$probe_config" | python3 -c 'import json,sys; data=json.load(sys.stdin); print(data["services"]["probe"]["environment"].get("STUDIO_EDGE_NETWORK") or "")' 2>/dev/null || true)
+if [ -n "$edge_network" ]; then
+  if ! sudo docker compose -f compose.yml -f compose.edge.yml config --quiet; then
+    echo "STUDIO_EDGE_NETWORK is set, but the edge Compose configuration is invalid" >&2
+    exit 1
+  fi
   sudo cp compose.edge.yml compose.override.yml
+elif grep -Eq '^[[:space:]]*(export[[:space:]]+)?STUDIO_EDGE_NETWORK[[:space:]]*=' .env; then
+  echo "STUDIO_EDGE_NETWORK is empty or invalid; remove it for direct port publishing" >&2
+  exit 1
 else
   sudo rm -f compose.override.yml
 fi
