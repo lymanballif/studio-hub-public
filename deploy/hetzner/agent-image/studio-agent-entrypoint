@@ -8,7 +8,7 @@ state_home="${XDG_STATE_HOME:-$home/.local/state}"
 cache_home="${XDG_CACHE_HOME:-$home/.cache}"
 mkdir -p "$config_home/opencode" "$config_home/browse" "$data_home/browse" "$state_home/browse" "$cache_home/browse"
 
-model="${OPENCODE_MODEL:-anthropic/claude-sonnet-5-5}"
+model="${OPENCODE_MODEL:-openrouter/meta/muse-ember}"
 model=$(printf '%s' "$model" | sed 's/\\/\\\\/g; s/"/\\"/g')
 
 cat >"$config_home/opencode/opencode.json" <<EOF
