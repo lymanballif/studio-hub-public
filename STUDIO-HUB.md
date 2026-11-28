@@ -71,19 +71,14 @@ Restart Buzz, then open **Agents → New agent → Studio cloud**. The provider 
 
 Cloud agents run **OpenCode 2.4.2 in ACP mode** with **OpenCode Browse 0.1.5** in the same content-pinned container image. The server builds that image during provisioning from digest-pinned Buzz Sprig and OpenCode bases, then records the local image ID in `/var/lib/studio-hub/agents/agent-image`.
 
-Before creating agents, put model-provider settings and credentials in `/var/lib/studio-hub/agents/shared.env` on the server, mode `0600`. For example:
+Before creating agents, put model-provider settings and credentials in `/var/lib/studio-hub/agents/shared.env` on the server, mode `0600`. The image default is OpenRouter's Meta Muse Ember:
 
 ```sh
-OPENCODE_MODEL=anthropic/claude-sonnet-5-5
-ANTHROPIC_API_KEY=replace-me
+OPENCODE_MODEL=openrouter/meta/muse-ember
+OPENROUTER_API_KEY=replace-me
 ```
 
-OpenAI works the same way:
-
-```sh
-OPENCODE_MODEL=openai/gpt-5
-OPENAI_API_KEY=replace-me
-```
+Another provider works the same way; for example `OPENCODE_MODEL=anthropic/claude-sonnet-5-5` with `ANTHROPIC_API_KEY`, or `OPENCODE_MODEL=openai/gpt-5` with `OPENAI_API_KEY`.
 
 `OPENCODE_MODEL` is optional; omit it to use the image default. If that provider has no credential, OpenCode falls back to an available free model so the agent can still start, but production work should use a paid/provider-backed model. Every cloud agent receives that shared environment, except Buzz-owned identity and lifecycle variables. OpenCode runs with autonomous tool approval inside the disposable container. Instructions edited in Buzz are stored on the server and applied by restarting that agent's container. Deleting the agent in Buzz removes its container, environment file, key record, Browse pairing state, and provider state.
 
