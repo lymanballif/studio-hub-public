@@ -72,6 +72,46 @@ fn websocket_auth_is_bound_to_the_captured_community() {
 }
 
 #[test]
+fn http_auth_proofs_require_their_complete_public_shape() {
+    let proof = |tags: Vec<Vec<String>>, content: &str| EventTemplate {
+        kind: 27235,
+        created_at: 1,
+        content: content.into(),
+        tags,
+    };
+    let valid = || {
+        proof(
+            vec![
+                vec![
+                    "u".into(),
+                    "http://localhost:53500/studio-api/api/session".into(),
+                ],
+                vec!["method".into(), "GET".into()],
+            ],
+            "",
+        )
+    };
+    assert!(validate_event("https://relay.test", &valid()).is_ok());
+    assert!(validate_event("https://relay.test", &proof(valid().tags, "body")).is_err());
+    assert!(validate_event(
+        "https://relay.test",
+        &proof(vec![vec!["u".into(), "https://example.test".into()]], ""),
+    )
+    .is_err());
+    assert!(validate_event(
+        "https://relay.test",
+        &proof(
+            vec![
+                vec!["u".into(), "ftp://example.test".into()],
+                vec!["method".into(), "GET".into()],
+            ],
+            "",
+        ),
+    )
+    .is_err());
+}
+
+#[test]
 fn leave_requests_sign_only_the_protected_empty_shape() {
     let leave = |content: &str, tags: Vec<Vec<String>>| EventTemplate {
         kind: 28936,

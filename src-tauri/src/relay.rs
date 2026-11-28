@@ -474,6 +474,10 @@ fn validate_event(community: &str, event: &EventTemplate) -> Result<()> {
         if !valid_member_command(event) {
             return Err("Invalid member change".into());
         }
+    } else if event.kind == 27235 {
+        if !valid_http_auth(event) {
+            return Err("Invalid HTTP authentication proof".into());
+        }
     } else if !matches!(
         event.kind,
         0 | 7 | 9 | 1984 | 9000 | 9001 | 20001 | 30030 | 30177 | 30315 | 40003 | 42000 | 45010
@@ -481,6 +485,51 @@ fn validate_event(community: &str, event: &EventTemplate) -> Result<()> {
         return Err("This event is not supported by the packaged relay connection".into());
     }
     Ok(())
+}
+
+fn valid_http_auth(event: &EventTemplate) -> bool {
+    let single = |name: &str| {
+        let matches: Vec<_> = event
+            .tags
+            .iter()
+            .filter(|tag| tag.first().map(String::as_str) == Some(name))
+            .collect();
+        matches.len() == 1 && matches[0].len() == 2
+    };
+    let url = event
+        .tags
+        .iter()
+        .find(|tag| tag.first().map(String::as_str) == Some("u"))
+        .and_then(|tag| tag.get(1))
+        .and_then(|value| Url::parse(value).ok());
+    let method = event
+        .tags
+        .iter()
+        .find(|tag| tag.first().map(String::as_str) == Some("method"))
+        .and_then(|tag| tag.get(1));
+    let payload_count = event
+        .tags
+        .iter()
+        .filter(|tag| tag.first().map(String::as_str) == Some("payload"))
+        .count();
+    event.content.is_empty()
+        && event.tags.len() == 2 + payload_count
+        && payload_count <= 1
+        && single("u")
+        && single("method")
+        && url.is_some_and(|url| matches!(url.scheme(), "http" | "https"))
+        && method.is_some_and(|method| {
+            !method.is_empty()
+                && method.len() <= 32
+                && method
+                    .bytes()
+                    .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'-')
+        })
+        && event
+            .tags
+            .iter()
+            .filter(|tag| tag.first().map(String::as_str) == Some("payload"))
+            .all(|tag| matches!(tag.as_slice(), [_, digest] if hex_key(digest)))
 }
 
 /** Match the broker's NIP-43 member command shape (`memberCommand` in
