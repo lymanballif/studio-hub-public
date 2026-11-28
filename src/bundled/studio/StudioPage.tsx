@@ -563,7 +563,7 @@ function Stat({
 }: {
   label: string;
   value: React.ReactNode;
-  detail?: string;
+  detail?: string | undefined;
 }) {
   return (
     <div className={styles.stat}>
@@ -1154,6 +1154,36 @@ function Projects({ state }: { state: StudioState }) {
   );
 }
 
+function currencyAmountSummary<T>(
+  items: T[],
+  currencyFor: (item: T) => string | undefined,
+  amountFor: (item: T) => number | null | undefined,
+  fallbackCurrency: string,
+) {
+  const totals = new Map<string, number>();
+  let unknown = 0;
+  for (const item of items) {
+    const amount = amountFor(item);
+    if (amount == null) {
+      unknown += 1;
+      continue;
+    }
+    const currency = currencyFor(item) ?? fallbackCurrency;
+    totals.set(currency, (totals.get(currency) ?? 0) + amount);
+  }
+  const rendered = [...totals.entries()].map(([currency, amount]) =>
+    money(amount, currency),
+  );
+  const unknownDetail = unknown ? `${unknown} with unknown amounts` : undefined;
+  if (!totals.size)
+    return { value: "Unknown", detail: unknownDetail ?? "No amounts" };
+  if (totals.size === 1) return { value: rendered[0], detail: unknownDetail };
+  return {
+    value: `${totals.size} currencies`,
+    detail: [rendered.join(" · "), unknownDetail].filter(Boolean).join(" · "),
+  };
+}
+
 function Pipeline({
   state,
   act,
@@ -1161,28 +1191,34 @@ function Pipeline({
   state: StudioState;
   act(action: string, payload: Record<string, unknown>): Promise<void>;
 }) {
-  const open = state.opportunities.filter(
+  const visible = state.opportunities.filter(
     (opportunity) => !opportunity.convertedProjectId && !opportunity.closedOn,
   );
+  const active = visible.filter(
+    (opportunity) => opportunity.lifecycle === "Active",
+  );
   const today = state.studio.today;
-  const overdue = open.filter(
+  const overdue = active.filter(
     (opportunity) =>
       opportunity.nextActionDate && opportunity.nextActionDate < today,
   );
-  const agreement = open.filter(
+  const agreement = active.filter(
     (opportunity) => opportunity.stage === "Agreement",
   );
-  const activeValue = open.reduce(
-    (sum, opportunity) => sum + (opportunity.valueCents ?? 0),
-    0,
+  const activeValue = currencyAmountSummary(
+    active,
+    (opportunity) => opportunity.currency,
+    (opportunity) => opportunity.valueCents,
+    state.studio.currency,
   );
   return (
     <div className={styles.stack}>
       <div className={styles.statsGrid}>
-        <Stat label="Open opportunities" value={open.length} />
+        <Stat label="Active opportunities" value={active.length} />
         <Stat
           label="Pipeline value"
-          value={money(activeValue, state.studio.currency)}
+          value={activeValue.value}
+          detail={activeValue.detail}
         />
         <Stat
           label="Needs action"
@@ -1193,7 +1229,7 @@ function Pipeline({
       </div>
       <div className={styles.board}>
         {stages.map((stage) => {
-          const items = open.filter((o) => o.stage === stage);
+          const items = visible.filter((o) => o.stage === stage);
           return (
             <section className={styles.boardColumn} key={stage}>
               <h3>
@@ -1203,6 +1239,7 @@ function Pipeline({
               {items.map((opportunity) => {
                 const index = stages.indexOf(stage);
                 const actionOverdue =
+                  opportunity.lifecycle === "Active" &&
                   opportunity.nextActionDate &&
                   opportunity.nextActionDate < today;
                 return (
