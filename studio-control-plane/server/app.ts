@@ -300,6 +300,7 @@ export function createApp(options: AppOptions = {}) {
     const origin = req.headers.origin;
     if (typeof origin === "string" && studioOriginAllowed(origin)) {
       res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Access-Control-Allow-Credentials", "true");
       res.setHeader("Vary", "Origin");
       res.setHeader(
         "Access-Control-Allow-Headers",
