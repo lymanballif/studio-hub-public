@@ -146,6 +146,7 @@ const toolCallSchema = z
   .object({
     id: callId,
     type: z.literal("function"),
+    index: z.number().int().nonnegative().optional(),
     function: z
       .object({ name: toolName, arguments: z.string().min(2).max(32_768) })
       .strict(),
@@ -560,7 +561,6 @@ export function createAgentProvider(
         },
         tools: value.tools,
         tool_choice: "auto",
-        parallel_tool_calls: false,
         messages: [
           {
             role: "system",
