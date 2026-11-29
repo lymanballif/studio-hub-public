@@ -311,7 +311,9 @@ export function createAgentProvider(
         stream: false,
         max_tokens: value.maxOutputTokens,
         temperature: 0.2,
-        reasoning: { enabled: false },
+        // Some OpenRouter endpoints require reasoning; use the least verbose
+        // form rather than exposing chain-of-thought in provider responses.
+        reasoning: { effort: "minimal", exclude: true },
         provider: {
           require_parameters: true,
           allow_fallbacks: false,
@@ -547,7 +549,9 @@ export function createAgentProvider(
         stream: false,
         max_tokens: value.maxOutputTokens,
         temperature: 0.2,
-        reasoning: { enabled: false },
+        // Some OpenRouter endpoints require reasoning; use the least verbose
+        // form rather than exposing chain-of-thought in provider responses.
+        reasoning: { effort: "minimal", exclude: true },
         provider: {
           require_parameters: true,
           allow_fallbacks: false,
