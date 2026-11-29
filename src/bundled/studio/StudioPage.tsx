@@ -1127,6 +1127,27 @@ function Projects({
   act(action: string, payload: Record<string, unknown>): Promise<boolean>;
 }) {
   const me = state.currentPersonId;
+  const requester = person(state, me);
+  const canCreateProject =
+    !!requester &&
+    requester.active !== false &&
+    requester.type === "Employee" &&
+    requester?.role === "Partner" &&
+    requester?.financeAccess === true;
+  const canPlanProject = (project: any) =>
+    !!requester &&
+    requester.active !== false &&
+    requester.type !== "Contractor" &&
+    (requester.role === "Partner" ||
+      requester.role === "Operations" ||
+      project.deliveryOwnerId === me);
+  const deliverableProjects = state.projects.filter(
+    (project) =>
+      !project.removedAt &&
+      project.status !== "Completed" &&
+      canPlanProject(project),
+  );
+  const canPlanDelivery = deliverableProjects.length > 0;
   const [name, setName] = useState("");
   const [clientId, setClientId] = useState(state.organizations[0]?.id ?? "");
   const [fee, setFee] = useState("");
@@ -1142,11 +1163,11 @@ function Projects({
   )
     ? clientId
     : (state.organizations[0]?.id ?? "");
-  const selectedDeliverableProjectId = state.projects.some(
+  const selectedDeliverableProjectId = deliverableProjects.some(
     (project) => project.id === deliverableProjectId,
   )
     ? deliverableProjectId
-    : (state.projects[0]?.id ?? "");
+    : (deliverableProjects[0]?.id ?? "");
   const projectFee = currencyInput(fee);
   const createProject = async () => {
     const succeeded = await act("project.create", {
@@ -1193,7 +1214,11 @@ function Projects({
   return (
     <div className={styles.stack}>
       <Section title="Start a project">
-        {state.organizations.length ? (
+        {!state.organizations.length ? (
+          <EmptyRow text="Create a client in Pipeline before starting a project." />
+        ) : !canCreateProject ? (
+          <EmptyRow text="Project creation requires an active Partner with finance access." />
+        ) : (
           <div className={styles.captureForm}>
             <Input
               aria-label="Project name"
@@ -1240,12 +1265,14 @@ function Projects({
               Create project
             </Button>
           </div>
-        ) : (
-          <EmptyRow text="Create a client in Pipeline before starting a project." />
         )}
       </Section>
       <Section title="Plan a deliverable">
-        {state.projects.length ? (
+        {!state.projects.length ? (
+          <EmptyRow text="Create a project before planning deliverables." />
+        ) : !canPlanDelivery ? (
+          <EmptyRow text="No active project is available for deliverable planning; it may be completed, removed, or read-only for you." />
+        ) : (
           <div className={styles.captureForm}>
             <Select
               label="Project"
@@ -1256,7 +1283,7 @@ function Projects({
               groups={[
                 {
                   label: "Projects",
-                  options: state.projects.map((project) => ({
+                  options: deliverableProjects.map((project) => ({
                     value: project.id,
                     label: project.name,
                   })),
@@ -1289,8 +1316,6 @@ function Projects({
               Plan deliverable
             </Button>
           </div>
-        ) : (
-          <EmptyRow text="Create a project before planning deliverables." />
         )}
       </Section>
       <div className={styles.cardGrid}>
@@ -1396,6 +1421,7 @@ function Pipeline({
   act(action: string, payload: Record<string, unknown>): Promise<boolean>;
 }) {
   const [organizationName, setOrganizationName] = useState("");
+  const [clientCode, setClientCode] = useState("");
   const [contactName, setContactName] = useState("");
   const [contactEmail, setContactEmail] = useState("");
   const [opportunityName, setOpportunityName] = useState("");
@@ -1411,14 +1437,21 @@ function Pipeline({
     ? organizationId
     : (state.organizations[0]?.id ?? "");
   const opportunityValue = currencyInput(value);
+  const normalizedClientCode = clientCode.trim().toUpperCase();
+  const validClientCode =
+    !normalizedClientCode ||
+    (/^[A-Z]{3,4}$/.test(normalizedClientCode) &&
+      !["INT", "SYS"].includes(normalizedClientCode));
   const createOrganization = async () => {
     const succeeded = await act("organization.create", {
       name: organizationName.trim(),
+      ...(normalizedClientCode ? { code: normalizedClientCode } : {}),
       contactName: contactName.trim(),
       email: contactEmail.trim(),
     });
     if (succeeded) {
       setOrganizationName("");
+      setClientCode("");
       setContactName("");
       setContactEmail("");
     }
@@ -1487,6 +1520,13 @@ function Pipeline({
               placeholder="Client organization"
             />
             <Input
+              aria-label="Client code"
+              value={clientCode}
+              onChange={(event) => setClientCode(event.currentTarget.value)}
+              placeholder="Code (optional)"
+              maxLength={4}
+            />
+            <Input
               aria-label="Client contact name"
               value={contactName}
               onChange={(event) => setContactName(event.currentTarget.value)}
@@ -1501,7 +1541,7 @@ function Pipeline({
             />
             <Button
               variant="prominent"
-              disabled={!organizationName.trim()}
+              disabled={!organizationName.trim() || !validClientCode}
               onClick={() => void createOrganization()}
             >
               Add client
