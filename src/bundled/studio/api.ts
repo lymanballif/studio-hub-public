@@ -112,8 +112,17 @@ export class StudioError extends Error {
   }
 }
 
+export type StudioAuth = (input: {
+  url: string;
+  method: string;
+  body?: string | undefined;
+}) => Promise<Record<string, string>>;
+
 export class StudioClient {
-  constructor(readonly config: StudioConfig) {}
+  constructor(
+    readonly config: StudioConfig,
+    readonly auth?: StudioAuth,
+  ) {}
 
   async request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const headers = new Headers(init.headers);
@@ -121,6 +130,15 @@ export class StudioClient {
       headers.set("Content-Type", "application/json");
     if (this.config.token)
       headers.set("Authorization", `Bearer ${this.config.token}`);
+    if (this.auth) {
+      const url = join(this.config.endpoint, path);
+      const method = (init.method ?? "GET").toUpperCase();
+      const body = typeof init.body === "string" ? init.body : undefined;
+      for (const [key, value] of Object.entries(
+        await this.auth({ url, method, body }),
+      ))
+        headers.set(key, value);
+    }
     let response: Response;
     try {
       response = await fetch(join(this.config.endpoint, path), {

@@ -156,12 +156,19 @@ function cx(values: Array<string | false | undefined>) {
   return values.filter(Boolean).join(" ");
 }
 
-export function StudioPage() {
+export function StudioPage({
+  createClient,
+}: {
+  createClient?: (config: StudioConfig) => StudioClient;
+}) {
   const [config, setConfig] = useState<StudioConfig>(() => readStudioConfig());
   const [view, setView] = useState<View>("home");
   const [load, setLoad] = useState<LoadState>({ loading: true });
   const [reload, setReload] = useState(0);
-  const client = useMemo(() => new StudioClient(config), [config]);
+  const client = useMemo(
+    () => (createClient ? createClient(config) : new StudioClient(config)),
+    [config, createClient],
+  );
 
   const refresh = useCallback(() => setReload((value) => value + 1), []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: reload deliberately retriggers the control-plane refresh.

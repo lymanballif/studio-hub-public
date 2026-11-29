@@ -1,19 +1,67 @@
 import type { PluginModule } from "../../plugins/api";
-import { readStudioConfig, StudioClient } from "./api";
+import { isTauri } from "@tauri-apps/api/core";
+import { communityDestination } from "../../features/communities/destination";
+import { nativeRelaySigner } from "../../features/relay/native";
+import { readStudioConfig, StudioClient, type StudioConfig } from "./api";
 import { StudioPage } from "./StudioPage";
 import { studioCloudType } from "./cloud-agent";
 
-export const inject = ["pages", "agents", "host"];
-
-function studio() {
-  return new StudioClient(readStudioConfig());
-}
+export const inject = ["pages", "agents", "host", "communityReader"];
 
 function reply(value: unknown) {
   return JSON.stringify(value, null, 2);
 }
 
+function canonicalStudioUrl(url: string) {
+  const target = import.meta.env.VITE_STUDIO_CONTROL_PLANE_URL;
+  const proxied = new URL(url, window.location.href);
+  if (
+    !target ||
+    proxied.origin !== window.location.origin ||
+    !proxied.pathname.startsWith("/studio-api/")
+  )
+    return proxied.toString();
+  const upstreamPath = `${proxied.pathname.slice("/studio-api".length)}${proxied.search}`;
+  return new URL(upstreamPath, target).toString();
+}
+
+function sha256Hex(bytes: ArrayBuffer) {
+  return Array.from(new Uint8Array(bytes), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
 export const apply: PluginModule["apply"] = (ctx) => {
+  const createStudioClient = (config: StudioConfig) => {
+    if (!isTauri()) return new StudioClient(config);
+    return new StudioClient(config, async ({ url, method, body }) => {
+      const selected = ctx.communityReader.snapshot().selected;
+      if (!selected) return {};
+      const absolute = canonicalStudioUrl(url);
+      const tags = [
+        ["u", absolute],
+        ["method", method],
+      ];
+      if (body !== undefined && crypto.subtle) {
+        const digest = await crypto.subtle.digest(
+          "SHA-256",
+          new TextEncoder().encode(body),
+        );
+        tags.push(["payload", sha256Hex(digest)]);
+      }
+      const event = await nativeRelaySigner(
+        communityDestination(selected).url,
+      ).signEvent({
+        kind: 27235,
+        created_at: Math.floor(Date.now() / 1000),
+        tags,
+        content: "",
+      });
+      return { "X-Buzz-Identity": btoa(JSON.stringify(event)) };
+    });
+  };
+  const studio = () => createStudioClient(readStudioConfig());
+
   ctx.pages.register({
     id: "studio",
     title: "Studio",
@@ -24,7 +72,7 @@ export const apply: PluginModule["apply"] = (ctx) => {
       version: 1,
       validate: (params) => params === null || params === "home",
     },
-    component: () => <StudioPage />,
+    component: () => <StudioPage createClient={createStudioClient} />,
   });
 
   ctx.agents.register(studioCloudType(ctx.host));
