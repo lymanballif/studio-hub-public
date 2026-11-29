@@ -1709,13 +1709,18 @@ function Time({
   const timer = state.timers.find((t) => t.personId === me);
   const [projectId, setProjectId] = useState(state.projects[0]?.id ?? "");
   const [note, setNote] = useState("");
+  const initialManualProjectId = state.projects[0]?.id ?? "internal";
+  const manualBillableDefault = (id: string) =>
+    id !== "internal" && project(state, id)?.billableByDefault !== false;
   const [manualProjectId, setManualProjectId] = useState(
-    state.projects[0]?.id ?? "internal",
+    initialManualProjectId,
   );
   const [manualDate, setManualDate] = useState(state.studio.today);
   const [manualHours, setManualHours] = useState("");
   const [manualNote, setManualNote] = useState("");
-  const [manualBillable, setManualBillable] = useState(true);
+  const [manualBillable, setManualBillable] = useState(
+    manualBillableDefault(initialManualProjectId),
+  );
   const entries = state.timeEntries
     .filter((e) => e.personId === me)
     .slice(-12)
@@ -1872,7 +1877,10 @@ function Time({
               variant="compact"
               size="sm"
               value={selectedManualProjectId}
-              onValueChange={setManualProjectId}
+              onValueChange={(value) => {
+                setManualProjectId(value);
+                setManualBillable(manualBillableDefault(value));
+              }}
               groups={[{ label: "Time", options: manualProjectOptions }]}
             />
             <Input
