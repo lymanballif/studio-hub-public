@@ -204,7 +204,7 @@ const toolResponseSchema = z.object({
           role: z.literal("assistant"),
           content: z.string().max(16_000).nullable().optional(),
           refusal: z.null().optional(),
-          tool_calls: z.array(toolCallSchema).length(1).optional(),
+          tool_calls: z.array(toolCallSchema).min(1).max(5).optional(),
         }),
       }),
     )
@@ -674,7 +674,11 @@ export function createAgentProvider(
       );
       const choice = envelope.choices[0]!,
         message = choice.message,
-        call = message.tool_calls?.[0];
+        // Endpoints without a parallel-call switch can still return a batch.
+        // Execute only the first; later turns can replan the rest sequentially.
+        call = [...(message.tool_calls ?? [])].sort(
+          (a, b) => (a.index ?? 0) - (b.index ?? 0),
+        )[0];
       if (choice.finish_reason === "tool_calls") {
         if (
           !call ||
