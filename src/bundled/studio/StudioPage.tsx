@@ -1524,7 +1524,6 @@ function Pipeline({
               value={clientCode}
               onChange={(event) => setClientCode(event.currentTarget.value)}
               placeholder="Code (optional)"
-              maxLength={4}
             />
             <Input
               aria-label="Client contact name"
