@@ -2220,7 +2220,6 @@ function Finance({
                   !invoiceNumber.trim() ||
                   invoiceValue.cents === null ||
                   !invoiceValue.valid ||
-                  invoiceValue.cents <= 0 ||
                   !invoiceIssueDate ||
                   !invoiceDueDate ||
                   !invoiceSource.trim()
