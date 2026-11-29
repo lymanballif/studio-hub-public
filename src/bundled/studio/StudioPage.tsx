@@ -2240,7 +2240,7 @@ function Finance({
                     label: "Drafts",
                     options: draftInvoices.map((invoice) => ({
                       value: invoice.id,
-                      label: `${invoice.number} · ${money(invoice.amountCents, invoiceCurrency(invoice))}`,
+                      label: `${invoice.number} · ${money(invoice.amountCents, invoiceCurrency(invoice), true)}`,
                     })),
                   },
                 ]}
@@ -2280,7 +2280,7 @@ function Finance({
                   label: "Invoices",
                   options: payableInvoices.map((invoice) => ({
                     value: invoice.id,
-                    label: `${invoice.number} · ${money(invoice.amountCents - (invoice.paidCents ?? 0), invoiceCurrency(invoice))} remaining`,
+                    label: `${invoice.number} · ${money(invoice.amountCents - (invoice.paidCents ?? 0), invoiceCurrency(invoice), true)} remaining`,
                   })),
                 },
               ]}
