@@ -339,13 +339,18 @@ export async function demoLogin(endpoint: string, personId: string) {
   return body;
 }
 
-export const money = (cents: number | null | undefined, currency = "USD") =>
+export const money = (
+  cents: number | null | undefined,
+  currency = "USD",
+  exact = false,
+) =>
   cents == null
     ? "Unknown"
     : new Intl.NumberFormat("en-US", {
         style: "currency",
         currency,
-        maximumFractionDigits: 0,
+        maximumFractionDigits: exact ? 2 : 0,
+        minimumFractionDigits: exact ? 2 : 0,
       }).format(cents / 100);
 
 export const shortDate = (value?: string | null) => {
