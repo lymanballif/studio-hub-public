@@ -1709,7 +1709,8 @@ function Time({
   const timer = state.timers.find((t) => t.personId === me);
   const [projectId, setProjectId] = useState(state.projects[0]?.id ?? "");
   const [note, setNote] = useState("");
-  const initialManualProjectId = state.projects[0]?.id ?? "internal";
+  const initialManualProjectId =
+    state.projects.find((item) => !item.removedAt)?.id ?? "internal";
   const manualBillableDefault = (id: string) =>
     id !== "internal" && project(state, id)?.billableByDefault !== false;
   const [manualProjectId, setManualProjectId] = useState(
