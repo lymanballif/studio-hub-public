@@ -89,7 +89,20 @@ export function createStudioAuth(options: {
     basePath: "/api/auth",
     secret: config.secret,
     database: db,
-    trustedOrigins: [config.baseURL],
+    trustedOrigins: [
+      config.baseURL,
+      ...(process.env.STUDIO_ALLOWED_ORIGINS ?? "")
+        .split(/[,\s]+/)
+        .filter(Boolean),
+      ...(options.production
+        ? []
+        : [
+            "http://localhost:*",
+            "http://127.0.0.1:*",
+            "tauri://localhost",
+            "http://tauri.localhost",
+          ]),
+    ],
     plugins: [bearer()],
     emailAndPassword: {
       enabled: true,
