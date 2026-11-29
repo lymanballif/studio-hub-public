@@ -178,11 +178,62 @@ export class StudioClient {
     );
     return Array.isArray(body) ? body : (body.runs ?? []);
   }
+  async agentWorkflowCatalog() {
+    const body = await this.request<
+      { workflows?: any[]; grants?: any[]; provider?: any } | any[]
+    >("/api/agent-runs/workflows");
+    if (Array.isArray(body))
+      return { workflows: body, grants: [], provider: null };
+    return {
+      workflows: body.workflows ?? [],
+      grants: body.grants ?? [],
+      provider: body.provider ?? null,
+    };
+  }
   async agentWorkflows() {
-    const body = await this.request<{ workflows?: any[] } | any[]>(
-      "/api/agent-runs/workflows",
-    );
-    return Array.isArray(body) ? body : (body.workflows ?? []);
+    return (await this.agentWorkflowCatalog()).workflows;
+  }
+  createAgentGrant(input: unknown) {
+    return this.request<any>("/api/agent-grants", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+  revokeAgentGrant(id: string) {
+    return this.request<any>(`/api/agent-grants/${id}/revoke`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  }
+  agentRun(id: string) {
+    return this.request<any>(`/api/agent-runs/${id}`);
+  }
+  agentRunPlan(id: string) {
+    return this.request<any>(`/api/agent-runs/${id}/plan`);
+  }
+  agentRunReport(id: string) {
+    return this.request<any>(`/api/agent-runs/${id}/report`);
+  }
+  agentRunContext(id: string) {
+    return this.request<any>(`/api/agent-runs/${id}/context`);
+  }
+  approveAgentRun(id: string, input: unknown) {
+    return this.request<any>(`/api/agent-runs/${id}/approve`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+  cancelAgentRun(id: string) {
+    return this.request<any>(`/api/agent-runs/${id}/cancel`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  }
+  retryAgentRun(id: string) {
+    return this.request<any>(`/api/agent-runs/${id}/retry`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
   }
   startAgentRun(input: unknown) {
     return this.request<any>("/api/agent-runs", {
