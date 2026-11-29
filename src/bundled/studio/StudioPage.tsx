@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import {
@@ -14,7 +15,7 @@ import {
   money,
   readStudioConfig,
   shortDate,
-  signInForAgentToken,
+  signInForStudioSession,
   StudioClient,
   type StudioConfig,
   type StudioSession,
@@ -400,7 +401,7 @@ function Connect({
       <EmptyState
         icon={<SettingsAiIcon size={28} />}
         title="Connect Studio Hub"
-        description="Connect Buzz to the studio control plane. Use a write-capable agent token so people and agents share the same permission-checked command engine."
+        description="Connect Buzz to the studio control plane. Use your studio account for browser-authoritative actions; saved agent tokens remain available for agent integrations."
       />
       <section className={styles.setupCard}>
         <label className={styles.field} htmlFor="studio-endpoint">
@@ -439,14 +440,13 @@ function Connect({
             loading={busy}
             onClick={() =>
               run(async () => {
-                const receipt = await signInForAgentToken(endpoint, {
+                const receipt = await signInForStudioSession(endpoint, {
                   email,
                   password,
-                  scope: "write",
                 });
                 onConfig({
                   endpoint,
-                  token: receipt.token,
+                  sessionToken: receipt.token,
                   actorName: receipt.user.name,
                 });
                 onConnected();
@@ -1691,6 +1691,53 @@ function People({ state }: { state: StudioState }) {
   );
 }
 
+const riskGrantTemplate = {
+  id: "risk",
+  label: "Read-only risk reviews",
+  description: "Permission-filtered project context; no provider calls.",
+  workflows: ["project-risk"],
+  allowedActions: [] as string[],
+  provider: false,
+};
+const grantTemplates = [
+  riskGrantTemplate,
+  {
+    id: "analysis",
+    label: "Provider project analysis",
+    description: "One bounded OpenRouter analysis per run; no studio changes.",
+    workflows: ["project-agent"],
+    allowedActions: [] as string[],
+    provider: true,
+  },
+  {
+    id: "planning",
+    label: "Human-reviewed planning",
+    description:
+      "Provider planning that can prepare exact delivery changes for approval.",
+    workflows: ["project-plan-agent"],
+    allowedActions: [
+      "project.update",
+      "deliverable.create",
+      "deliverable.update",
+      "assignment.create",
+      "assignment.update",
+      "assignment.move",
+    ],
+    provider: true,
+  },
+];
+
+function workflowLabel(workflow: string) {
+  return workflow
+    .split("-")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+function runTone(run: any): "neutral" | "success" {
+  return run.status === "succeeded" ? "success" : "neutral";
+}
+
 function Agents({
   state,
   runs,
@@ -1704,20 +1751,235 @@ function Agents({
   client: StudioClient;
   refresh(): void;
 }) {
-  const [projectId, setProjectId] = useState(state.projects[0]?.id ?? "");
+  const projects = state.projects.filter(
+    (project) => project.status === "Active" && !project.removedAt,
+  );
+  const [catalog, setCatalog] = useState<{
+    workflows: any[];
+    grants: any[];
+    provider: any;
+  } | null>(null);
+  const [catalogError, setCatalogError] = useState<string>();
+  const [grantProjectId, setGrantProjectId] = useState(projects[0]?.id ?? "");
+  const [grantTemplate, setGrantTemplate] = useState("risk");
+  const [grantName, setGrantName] = useState("Studio agent delegation");
+  const [createdToken, setCreatedToken] = useState("");
+  const [selectedGrantId, setSelectedGrantId] = useState("");
+  const [runWorkflow, setRunWorkflow] = useState("");
+  const [task, setTask] = useState(
+    "Assess the next most useful project action and prepare a concise recommendation.",
+  );
   const [busy, setBusy] = useState(false);
-  const start = async () => {
-    setBusy(true);
+  const [actionError, setActionError] = useState<string>();
+  const [selectedRunId, setSelectedRunId] = useState("");
+  const [runDetail, setRunDetail] = useState<any>();
+  const [runPlan, setRunPlan] = useState<any>();
+  const [runReport, setRunReport] = useState<any>();
+  const [runContext, setRunContext] = useState<any>();
+  const [confirmApproval, setConfirmApproval] = useState(false);
+  const inspectGeneration = useRef(0);
+
+  const loadCatalog = useCallback(async () => {
     try {
-      await client.startAgentRun({
-        workflow: "project-risk",
-        input: { projectId },
+      const workflowCatalog = await client.agentWorkflowCatalog();
+      try {
+        workflowCatalog.grants = await client.agentGrants();
+      } catch {
+        // Workflow discovery still exposes active delegations when full history is unavailable.
+      }
+      setCatalog(workflowCatalog);
+      setCatalogError(undefined);
+    } catch (error) {
+      setCatalogError(error instanceof Error ? error.message : String(error));
+    }
+  }, [client]);
+
+  useEffect(() => {
+    void loadCatalog();
+  }, [loadCatalog]);
+
+  const provider = catalog?.provider;
+  const catalogWorkflows = catalog?.workflows ?? workflows;
+  const grants = catalog?.grants ?? [];
+  const now = Date.now();
+  const activeGrants = grants.filter(
+    (grant) => !grant.revokedAt && Date.parse(grant.expiresAt ?? "") > now,
+  );
+  const selectedGrant =
+    activeGrants.find((grant) => grant.id === selectedGrantId) ??
+    activeGrants[0];
+  const effectiveGrantId = selectedGrant?.id ?? "";
+  const grantWorkflows = (selectedGrant?.workflows ?? []).filter(
+    (workflow: string) =>
+      ["project-risk", "project-agent", "project-plan-agent"].includes(
+        workflow,
+      ),
+  );
+  const effectiveRunWorkflow =
+    runWorkflow && grantWorkflows.includes(runWorkflow)
+      ? runWorkflow
+      : (grantWorkflows[0] ?? "");
+  const template =
+    grantTemplates.find((item) => item.id === grantTemplate) ??
+    riskGrantTemplate;
+  const providerReady = provider?.enabled === true;
+  const providerModel = provider?.models?.[0] ?? "";
+  const waitingReview = runs.filter(
+    (run) => run.status === "waiting-review",
+  ).length;
+  const activeRuns = runs.filter((run) =>
+    ["queued", "running"].includes(run.status),
+  ).length;
+
+  const createGrant = async () => {
+    setBusy(true);
+    setActionError(undefined);
+    try {
+      const needsProvider = template.provider;
+      const result = await client.createAgentGrant({
+        name: grantName.trim() || template.label,
+        projectIds: [grantProjectId],
+        workflows: template.workflows,
+        allowedActions: template.allowedActions,
+        expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+        maxRuns: template.id === "risk" ? 20 : 5,
+        maxSteps: template.id === "planning" ? 200 : 40,
+        maxDepth: 0,
+        ...(needsProvider
+          ? {
+              providerPolicy: {
+                provider: "openrouter",
+                models: [providerModel],
+                maxCalls: template.id === "planning" ? 12 : 5,
+                maxInputBytes: template.id === "planning" ? 786_432 : 327_680,
+                maxOutputTokens: template.id === "planning" ? 18_000 : 7_500,
+              },
+            }
+          : {}),
       });
+      setCreatedToken(result.token ?? "");
+      setSelectedGrantId(result.grant?.id ?? "");
+      await loadCatalog();
       refresh();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error));
     } finally {
       setBusy(false);
     }
   };
+
+  const revokeGrant = async (id: string) => {
+    setBusy(true);
+    setActionError(undefined);
+    try {
+      await client.revokeAgentGrant(id);
+      if (selectedGrantId === id) setSelectedGrantId("");
+      await loadCatalog();
+      refresh();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startRun = async () => {
+    if (!selectedGrant || !effectiveRunWorkflow) return;
+    const projectId = selectedGrant.projectIds?.[0] ?? grantProjectId;
+    const input =
+      effectiveRunWorkflow === "project-risk"
+        ? { projectId }
+        : {
+            projectId,
+            task: task.trim(),
+            model: selectedGrant.providerPolicy?.models?.[0] ?? providerModel,
+            maxOutputTokens: 1_500,
+          };
+    setBusy(true);
+    setActionError(undefined);
+    try {
+      await client.startAgentRun({
+        grantId: selectedGrant.id,
+        workflow: effectiveRunWorkflow,
+        input,
+        requestKey: `studio-ui:${crypto.randomUUID()}`,
+      });
+      refresh();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const inspectRun = async (run: any) => {
+    const generation = ++inspectGeneration.current;
+    setSelectedRunId(run.id);
+    setRunDetail(undefined);
+    setRunPlan(undefined);
+    setRunReport(undefined);
+    setRunContext(undefined);
+    setConfirmApproval(false);
+    setActionError(undefined);
+    try {
+      const detail = await client.agentRun(run.id);
+      if (generation !== inspectGeneration.current) return;
+      setRunDetail(detail);
+      if (detail?.outcome?.planId) {
+        try {
+          const plan = await client.agentRunPlan(run.id);
+          if (generation === inspectGeneration.current) setRunPlan(plan);
+        } catch {
+          setRunPlan(null);
+        }
+      }
+      if (detail?.workflow === "project-agent") {
+        try {
+          const report = await client.agentRunReport(run.id);
+          if (generation === inspectGeneration.current) setRunReport(report);
+        } catch {
+          setRunReport(null);
+        }
+      }
+      if (detail?.workflow === "project-risk") {
+        try {
+          const context = await client.agentRunContext(run.id);
+          if (generation === inspectGeneration.current) setRunContext(context);
+        } catch {
+          setRunContext(null);
+        }
+      }
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const controlRun = async (action: "approve" | "cancel" | "retry") => {
+    if (!runDetail?.id) return;
+    setBusy(true);
+    setActionError(undefined);
+    try {
+      if (action === "approve") {
+        if (!confirmApproval) {
+          setConfirmApproval(true);
+          return;
+        }
+        await client.approveAgentRun(runDetail.id, {
+          planId: runDetail.outcome?.planId,
+          digest: runDetail.outcome?.digest,
+          idempotencyKey: `studio-review:${crypto.randomUUID()}`,
+        });
+      } else if (action === "cancel") await client.cancelAgentRun(runDetail.id);
+      else await client.retryAgentRun(runDetail.id);
+      await inspectRun(runDetail);
+      refresh();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className={styles.stack}>
       <div className={styles.hero}>
@@ -1725,40 +1987,222 @@ function Agents({
           <p className={styles.kicker}>Cloud-ready autonomy</p>
           <h1>Agents act inside scoped studio authority.</h1>
           <p className={styles.muted}>
-            Durable runs survive restarts, use permission-filtered state,
-            prepare exact changes, and keep human approval where required.
+            Delegations bound projects, workflows, budgets, expiry, and provider
+            access. Prepared studio changes remain human-reviewed.
           </p>
         </div>
         <RobotIcon size={48} />
       </div>
-      <Section title="Start a project risk review">
+      {catalogError && <Notice tone="danger" text={catalogError} />}
+      {actionError && <Notice tone="danger" text={actionError} />}
+      <div className={styles.statsGrid}>
+        <Stat
+          label="Provider"
+          value={providerReady ? "Ready" : "Unavailable"}
+          detail={
+            providerReady
+              ? (provider.models ?? []).join(", ")
+              : (provider?.reason ?? "Catalog loading")
+          }
+        />
+        <Stat
+          label="Delegations"
+          value={activeGrants.length}
+          detail={`${grants.length} total`}
+        />
+        <Stat label="Active runs" value={activeRuns} />
+        <Stat label="Awaiting review" value={waitingReview} />
+      </div>
+
+      <div className={styles.twoColumn}>
+        <Section title="Create bounded delegation">
+          <div className={styles.stack}>
+            <Input
+              value={grantName}
+              onChange={(event) => setGrantName(event.currentTarget.value)}
+              placeholder="Delegation name"
+            />
+            <Select
+              label="Project"
+              variant="compact"
+              size="sm"
+              value={grantProjectId}
+              onValueChange={setGrantProjectId}
+              groups={[
+                {
+                  label: "Projects",
+                  options: projects.map((project) => ({
+                    value: project.id,
+                    label: project.name,
+                  })),
+                },
+              ]}
+            />
+            <Select
+              label="Authority template"
+              variant="compact"
+              size="sm"
+              value={grantTemplate}
+              onValueChange={setGrantTemplate}
+              groups={[
+                {
+                  label: "Templates",
+                  options: grantTemplates.map((item) => ({
+                    value: item.id,
+                    label: item.label,
+                    description: item.description,
+                    disabled: item.provider && !providerReady,
+                  })),
+                },
+              ]}
+            />
+            <p className={styles.muted}>
+              Seven-day expiry, project-scoped, budgeted, and revocable.
+              Provider templates use the server’s enabled OpenRouter model
+              allowlist.
+            </p>
+            <Button
+              variant="prominent"
+              loading={busy}
+              disabled={
+                !grantProjectId ||
+                (template.provider && (!providerReady || !providerModel))
+              }
+              onClick={() => void createGrant()}
+            >
+              Create delegation
+            </Button>
+            {createdToken && (
+              <div className={styles.cloudBox}>
+                <strong>Copy this delegation credential now.</strong>
+                <p>
+                  It is shown once for connecting an external runner.
+                  Browser-started workflows use the delegation metadata without
+                  this secret.
+                </p>
+                <Input type="password" readOnly value={createdToken} />
+                <div className={styles.actionsRow}>
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      void navigator.clipboard
+                        ?.writeText(createdToken)
+                        .catch(() => undefined)
+                    }
+                  >
+                    Copy credential
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="subtle"
+                    onClick={() => setCreatedToken("")}
+                  >
+                    I copied it
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        </Section>
+
+        <Section title="Delegations">
+          {grants.map((grant) => {
+            const active =
+              !grant.revokedAt && Date.parse(grant.expiresAt ?? "") > now;
+            return (
+              <div className={styles.row} key={grant.id}>
+                <div>
+                  <strong>{grant.name}</strong>
+                  <span>
+                    {(grant.workflows ?? []).map(workflowLabel).join(", ")} ·{" "}
+                    {(grant.projectIds ?? []).length} project
+                    {(grant.projectIds ?? []).length === 1 ? "" : "s"} ·{" "}
+                    {grant.usedRuns ?? 0}/{grant.maxRuns ?? 0} runs · expires{" "}
+                    {shortDate(grant.expiresAt)}
+                  </span>
+                  {grant.revokedAt && (
+                    <em>Revoked {shortDate(grant.revokedAt)}</em>
+                  )}
+                </div>
+                <div className={styles.rowActions}>
+                  <Badge tone={active ? "success" : "neutral"}>
+                    {active
+                      ? "Active"
+                      : grant.revokedAt
+                        ? "Revoked"
+                        : "Expired"}
+                  </Badge>
+                  {active && (
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      onClick={() => void revokeGrant(grant.id)}
+                    >
+                      Revoke
+                    </Button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {!grants.length && <EmptyRow text="No delegations yet." />}
+        </Section>
+      </div>
+
+      <Section title="Start a bounded run">
         <div className={styles.composerGrid}>
           <Select
-            label="Project"
+            label="Delegation"
             variant="compact"
             size="sm"
-            value={projectId}
-            onValueChange={(value) => setProjectId(value)}
+            value={effectiveGrantId}
+            onValueChange={setSelectedGrantId}
             groups={[
               {
-                label: "Projects",
-                options: state.projects.map((p) => ({
-                  value: p.id,
-                  label: p.name,
+                label: "Delegations",
+                options: activeGrants.map((grant) => ({
+                  value: grant.id,
+                  label: `${grant.name} — ${state.projects.find((project) => project.id === grant.projectIds?.[0])?.name ?? "Unknown project"}`,
                 })),
               },
             ]}
           />
+          <Select
+            label="Workflow"
+            variant="compact"
+            size="sm"
+            value={effectiveRunWorkflow}
+            onValueChange={setRunWorkflow}
+            groups={[
+              {
+                label: "Workflows",
+                options: grantWorkflows.map((workflow: string) => ({
+                  value: workflow,
+                  label: workflowLabel(workflow),
+                })),
+              },
+            ]}
+          />
+          <Input
+            value={task}
+            onChange={(event) => setTask(event.currentTarget.value)}
+            placeholder="Task for provider workflows"
+          />
           <Button
             variant="prominent"
             loading={busy}
-            disabled={!projectId}
-            onClick={() => void start()}
+            disabled={
+              !selectedGrant ||
+              !effectiveRunWorkflow ||
+              (effectiveRunWorkflow !== "project-risk" && !task.trim())
+            }
+            onClick={() => void startRun()}
           >
             Run agent
           </Button>
         </div>
       </Section>
+
       <div className={styles.twoColumn}>
         <Section title="Durable runs">
           {runs
@@ -1767,46 +2211,220 @@ function Agents({
             .map((run) => (
               <div className={styles.row} key={run.id}>
                 <div>
-                  <strong>
-                    {run.workflow ?? run.kind ?? run.name ?? "Agent run"}
-                  </strong>
-                  <span>{run.summary ?? run.projectId ?? run.id}</span>
+                  <strong>{workflowLabel(run.workflow ?? "agent-run")}</strong>
+                  <span>
+                    {run.outcome?.summary ?? run.error?.message ?? run.id}
+                  </span>
+                  {run.toolProgress && (
+                    <small>
+                      {run.toolProgress.turns}/{run.toolProgress.maxTurns} turns
+                      · {run.toolProgress.toolCalls}/
+                      {run.toolProgress.maxToolCalls} tools
+                    </small>
+                  )}
                 </div>
-                <Badge
-                  tone={run.status === "succeeded" ? "success" : "neutral"}
-                >
-                  {run.status ?? "unknown"}
-                </Badge>
+                <div className={styles.rowActions}>
+                  <Badge tone={runTone(run)}>{run.status ?? "unknown"}</Badge>
+                  <Button size="sm" onClick={() => void inspectRun(run)}>
+                    Inspect
+                  </Button>
+                </div>
               </div>
             ))}
           {!runs.length && <EmptyRow text="No durable agent runs yet." />}
         </Section>
-        <Section title="Available workflows">
-          {workflows.map((workflow) => (
-            <div className={styles.row} key={workflow.name}>
+        <Section title="Workflow catalog">
+          {catalogWorkflows.map((workflow) => (
+            <div
+              className={styles.row}
+              key={`${workflow.name}:${workflow.version}`}
+            >
               <div>
-                <strong>{workflow.name}</strong>
+                <strong>{workflowLabel(workflow.name)}</strong>
                 <span>{workflow.description}</span>
+                <small>{workflow.effect}</small>
               </div>
               <Badge>v{workflow.version ?? 1}</Badge>
             </div>
           ))}
-          {!workflows.length && (
+          {!catalogWorkflows.length && (
             <EmptyRow text="Workflow catalog unavailable." />
           )}
         </Section>
       </div>
-      <Section title="Hetzner cloud runner">
-        <div className={styles.cloudBox}>
-          <strong>Deployment is included.</strong>
-          <p>
-            Use <code>deploy/hetzner</code> to run the Buzz relay, this control
-            plane, and remote agent substrate on one Hetzner server. Buzz agents
-            can then be launched remotely with the documented provider contract
-            while remaining signed, scoped members of conversations.
-          </p>
-        </div>
-      </Section>
+
+      {selectedRunId && (
+        <Section title="Run detail">
+          {!runDetail ? (
+            <LoadingRegion pending label="Loading run detail">
+              <div />
+            </LoadingRegion>
+          ) : (
+            <div className={styles.stack}>
+              <div className={styles.row}>
+                <div>
+                  <strong>{workflowLabel(runDetail.workflow)}</strong>
+                  <span>
+                    Created {shortDate(runDetail.createdAt)} ·{" "}
+                    {runDetail.attempts}/{runDetail.maxAttempts} attempts
+                  </span>
+                  {runDetail.error && <em>{runDetail.error.message}</em>}
+                </div>
+                <Badge tone={runTone(runDetail)}>{runDetail.status}</Badge>
+              </div>
+              {!!runDetail.steps?.length && (
+                <div>
+                  <strong>Execution steps</strong>
+                  {runDetail.steps.map((step: any) => (
+                    <div className={styles.row} key={step.id}>
+                      <div>
+                        <strong>{step.key}</strong>
+                        <span>
+                          {step.error?.message ?? `Step ${step.index + 1}`}
+                        </span>
+                      </div>
+                      <Badge
+                        tone={
+                          step.status === "succeeded" ? "success" : "neutral"
+                        }
+                      >
+                        {step.status}
+                      </Badge>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {runReport?.report && (
+                <div>
+                  <strong>Provider report</strong>
+                  <p>{runReport.report.summary}</p>
+                  {(runReport.report.findings ?? []).map((finding: any) => (
+                    <div className={styles.row} key={finding.title}>
+                      <div>
+                        <strong>{finding.title}</strong>
+                        <span>{finding.detail}</span>
+                      </div>
+                    </div>
+                  ))}
+                  {!!runReport.report.recommendations?.length && (
+                    <p className={styles.muted}>
+                      Recommendations:{" "}
+                      {runReport.report.recommendations.join(" · ")}
+                    </p>
+                  )}
+                  {!!runReport.report.limitations?.length && (
+                    <p className={styles.muted}>
+                      Limitations: {runReport.report.limitations.join(" · ")}
+                    </p>
+                  )}
+                </div>
+              )}
+              {runContext?.readiness && (
+                <div>
+                  <strong>Project signals</strong>
+                  <div className={styles.statsGrid}>
+                    <Stat
+                      label="Open"
+                      value={runContext.readiness.openAssignments}
+                    />
+                    <Stat
+                      label="Blocked"
+                      value={runContext.readiness.blockedAssignments}
+                    />
+                    <Stat
+                      label="Overdue"
+                      value={runContext.readiness.overdueAssignments}
+                    />
+                    <Stat
+                      label="Unmet obligations"
+                      value={runContext.readiness.unmetObligations}
+                    />
+                  </div>
+                  <p className={styles.muted}>
+                    Remaining effort:{" "}
+                    {runContext.remainingEffort?.complete
+                      ? `${runContext.remainingEffort.totalHours}h known`
+                      : `${runContext.remainingEffort?.knownHours ?? 0}h known, incomplete estimate`}
+                    . {runContext.readiness.basis}
+                  </p>
+                </div>
+              )}
+              {runPlan?.steps?.length > 0 && (
+                <div>
+                  <strong>Prepared exact changes</strong>
+                  <Notice text="Approval applies only the steps shown here, after the control plane rechecks digest, scope, revision, and permissions." />
+                  {runPlan.steps.map((step: any, index: number) => (
+                    <div className={styles.row} key={step.key ?? index}>
+                      <div>
+                        <strong>{step.action}</strong>
+                        <span>{step.key}</span>
+                        <code className={styles.codeBlock}>
+                          {JSON.stringify(step.payload ?? {}, null, 2)}
+                        </code>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {!!runDetail.events?.length && (
+                <div>
+                  <strong>Latest events</strong>
+                  {runDetail.events
+                    .slice(-5)
+                    .reverse()
+                    .map((event: any) => (
+                      <div className={styles.row} key={event.id}>
+                        <div>
+                          <strong>{event.type}</strong>
+                          <span>{event.message}</span>
+                        </div>
+                        <small>{shortDate(event.createdAt)}</small>
+                      </div>
+                    ))}
+                </div>
+              )}
+              {confirmApproval && (
+                <Notice
+                  tone="danger"
+                  text="Confirming applies the exact prepared changes shown above to studio records. Review the payloads before continuing."
+                />
+              )}
+              <div className={styles.actionsRow}>
+                {runDetail.status === "waiting-review" &&
+                  runDetail.outcome?.planId &&
+                  runPlan?.steps?.length > 0 && (
+                    <Button
+                      variant="prominent"
+                      loading={busy}
+                      onClick={() => void controlRun("approve")}
+                    >
+                      {confirmApproval
+                        ? "Confirm apply exact changes"
+                        : "Approve exact plan"}
+                    </Button>
+                  )}
+                {!["succeeded", "cancelled"].includes(runDetail.status) && (
+                  <Button
+                    variant="destructive"
+                    loading={busy}
+                    onClick={() => void controlRun("cancel")}
+                  >
+                    Cancel
+                  </Button>
+                )}
+                {["failed", "blocked", "paused"].includes(runDetail.status) && (
+                  <Button
+                    loading={busy}
+                    onClick={() => void controlRun("retry")}
+                  >
+                    Retry
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+        </Section>
+      )}
     </div>
   );
 }
@@ -1826,7 +2444,11 @@ function ConnectionSettings({
             <strong>{client.config.endpoint}</strong>
             <span>
               {client.config.actorName ??
-                (client.config.token ? "Token-connected" : "Cookie-connected")}
+                (client.config.token
+                  ? "Token-connected"
+                  : client.config.sessionToken
+                    ? "Session-connected"
+                    : "Cookie-connected")}
             </span>
           </div>
           <Badge tone="success">Connected</Badge>
@@ -1836,8 +2458,11 @@ function ConnectionSettings({
           <Button
             variant="destructive"
             onClick={() => {
-              clearStudioConfig();
-              window.location.reload();
+              void (async () => {
+                await client.signOut().catch(() => undefined);
+                clearStudioConfig();
+                window.location.reload();
+              })();
             }}
           >
             Disconnect

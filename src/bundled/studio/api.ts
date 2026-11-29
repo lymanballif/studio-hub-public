@@ -2,6 +2,7 @@
 export type StudioConfig = {
   endpoint: string;
   token?: string | undefined;
+  sessionToken?: string | undefined;
   actorName?: string | undefined;
 };
 
@@ -130,6 +131,8 @@ export class StudioClient {
       headers.set("Content-Type", "application/json");
     if (this.config.token)
       headers.set("Authorization", `Bearer ${this.config.token}`);
+    if (this.config.sessionToken)
+      headers.set("X-Studio-Session", this.config.sessionToken);
     if (this.auth) {
       const url = join(this.config.endpoint, path);
       const method = (init.method ?? "GET").toUpperCase();
@@ -166,6 +169,32 @@ export class StudioClient {
   session() {
     return this.request<StudioSession>("/api/session");
   }
+  async signOut() {
+    try {
+      return await this.request<{ status?: boolean }>(
+        "/api/auth/session/sign-out",
+        {
+          method: "POST",
+          body: JSON.stringify({}),
+        },
+      );
+    } catch (error) {
+      // Control planes before the portable-session route authenticate password
+      // users with the Better Auth cookie instead. Revoke that cookie session
+      // when falling back so Disconnect cannot be resurrected by a reload.
+      const response = await fetch(
+        join(this.config.endpoint, "/api/auth/sign-out"),
+        {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        },
+      );
+      if (!response.ok) throw error;
+      return { status: true };
+    }
+  }
   state() {
     return this.request<StudioState>("/api/state");
   }
@@ -178,11 +207,68 @@ export class StudioClient {
     );
     return Array.isArray(body) ? body : (body.runs ?? []);
   }
+  async agentWorkflowCatalog() {
+    const body = await this.request<
+      { workflows?: any[]; grants?: any[]; provider?: any } | any[]
+    >("/api/agent-runs/workflows");
+    if (Array.isArray(body))
+      return { workflows: body, grants: [], provider: null };
+    return {
+      workflows: body.workflows ?? [],
+      grants: body.grants ?? [],
+      provider: body.provider ?? null,
+    };
+  }
   async agentWorkflows() {
-    const body = await this.request<{ workflows?: any[] } | any[]>(
-      "/api/agent-runs/workflows",
+    return (await this.agentWorkflowCatalog()).workflows;
+  }
+  async agentGrants() {
+    const body = await this.request<{ grants?: any[] } | any[]>(
+      "/api/agent-grants",
     );
-    return Array.isArray(body) ? body : (body.workflows ?? []);
+    return Array.isArray(body) ? body : (body.grants ?? []);
+  }
+  createAgentGrant(input: unknown) {
+    return this.request<any>("/api/agent-grants", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+  revokeAgentGrant(id: string) {
+    return this.request<any>(`/api/agent-grants/${id}/revoke`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  }
+  agentRun(id: string) {
+    return this.request<any>(`/api/agent-runs/${id}`);
+  }
+  agentRunPlan(id: string) {
+    return this.request<any>(`/api/agent-runs/${id}/plan`);
+  }
+  agentRunReport(id: string) {
+    return this.request<any>(`/api/agent-runs/${id}/report`);
+  }
+  agentRunContext(id: string) {
+    return this.request<any>(`/api/agent-runs/${id}/context`);
+  }
+  approveAgentRun(id: string, input: unknown) {
+    return this.request<any>(`/api/agent-runs/${id}/approve`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+  cancelAgentRun(id: string) {
+    return this.request<any>(`/api/agent-runs/${id}/cancel`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  }
+  retryAgentRun(id: string) {
+    return this.request<any>(`/api/agent-runs/${id}/retry`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
   }
   startAgentRun(input: unknown) {
     return this.request<any>("/api/agent-runs", {
@@ -203,37 +289,35 @@ export class StudioClient {
   }
 }
 
-export async function signInForAgentToken(
+export async function signInForStudioSession(
   endpoint: string,
   input: {
     email: string;
     password: string;
-    name?: string;
-    scope?: "read" | "write";
   },
 ) {
-  const response = await fetch(join(endpoint, "/api/auth/agent-token"), {
+  const response = await fetch(join(endpoint, "/api/auth/sign-in/email"), {
     method: "POST",
+    // Keep cookie delivery enabled for compatibility with older control
+    // planes. Current servers honor the explicit portable session below;
+    // older servers can still use the cookie when the browser is able to send
+    // it, and sign-out explicitly revokes that fallback session.
     credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      email: input.email,
+      email: input.email.trim().toLowerCase(),
       password: input.password,
-      name: input.name ?? "Studio Hub desktop",
-      scope: input.scope ?? "write",
-      expiresInDays: 90,
     }),
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok)
     throw new StudioError(
-      body.error ?? "Studio sign-in failed.",
+      body.error ?? body.message ?? "Studio sign-in failed.",
       response.status,
       body,
     );
   return body as {
     token: string;
-    record: any;
     user: { name: string; email: string };
   };
 }

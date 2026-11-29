@@ -4,6 +4,7 @@ import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type express from "express";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
+import { bearer } from "better-auth/plugins";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { getMigrations } from "better-auth/db/migration";
 import { fromNodeHeaders, toNodeHandler } from "better-auth/node";
@@ -88,7 +89,21 @@ export function createStudioAuth(options: {
     basePath: "/api/auth",
     secret: config.secret,
     database: db,
-    trustedOrigins: [config.baseURL],
+    trustedOrigins: [
+      config.baseURL,
+      ...(process.env.STUDIO_ALLOWED_ORIGINS ?? "")
+        .split(/[,\s]+/)
+        .filter(Boolean),
+      ...(options.production
+        ? []
+        : [
+            "http://localhost:*",
+            "http://127.0.0.1:*",
+            "tauri://localhost",
+            "http://tauri.localhost",
+          ]),
+    ],
+    plugins: [bearer()],
     emailAndPassword: {
       enabled: true,
       autoSignIn: false,
@@ -161,8 +176,15 @@ export function createStudioAuth(options: {
   })();
   async function sessionForRequest(req: express.Request) {
     await ready;
+    const portable = req.headers["x-studio-session"];
+    const headers = { ...req.headers };
+    if (
+      typeof portable === "string" &&
+      /^[A-Za-z0-9_-]{20,256}$/.test(portable)
+    )
+      headers.authorization = `Bearer ${portable}`;
     return auth.api.getSession({
-      headers: fromNodeHeaders(req.headers),
+      headers: fromNodeHeaders(headers),
       query: { disableCookieCache: true, disableRefresh: true },
     });
   }
@@ -1012,6 +1034,18 @@ export function createStudioAuth(options: {
           ...receipt,
           user: { id: user.id, email: user.email, name: user.name },
         });
+      }, false),
+    );
+    app.post(
+      "/api/auth/session/sign-out",
+      json,
+      safe(async (req, res) => {
+        const who = await identity(req);
+        if (who)
+          db.prepare("DELETE FROM session WHERE id=?").run(
+            who.session.session.id,
+          );
+        res.json({ status: true });
       }, false),
     );
     app.all(
