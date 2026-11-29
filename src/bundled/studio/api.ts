@@ -169,11 +169,31 @@ export class StudioClient {
   session() {
     return this.request<StudioSession>("/api/session");
   }
-  signOut() {
-    return this.request<{ status?: boolean }>("/api/auth/session/sign-out", {
-      method: "POST",
-      body: JSON.stringify({}),
-    });
+  async signOut() {
+    try {
+      return await this.request<{ status?: boolean }>(
+        "/api/auth/session/sign-out",
+        {
+          method: "POST",
+          body: JSON.stringify({}),
+        },
+      );
+    } catch (error) {
+      // Control planes before the portable-session route authenticate password
+      // users with the Better Auth cookie instead. Revoke that cookie session
+      // when falling back so Disconnect cannot be resurrected by a reload.
+      const response = await fetch(
+        join(this.config.endpoint, "/api/auth/sign-out"),
+        {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        },
+      );
+      if (!response.ok) throw error;
+      return { status: true };
+    }
   }
   state() {
     return this.request<StudioState>("/api/state");
@@ -278,11 +298,11 @@ export async function signInForStudioSession(
 ) {
   const response = await fetch(join(endpoint, "/api/auth/sign-in/email"), {
     method: "POST",
-    // The portable session is returned explicitly. Do not store the response
-    // cookie: desktop and hosted deployments are often cross-site, while the
-    // custom session header below remains browser-authoritative rather than an
-    // agent bearer token.
-    credentials: "omit",
+    // Keep cookie delivery enabled for compatibility with older control
+    // planes. Current servers honor the explicit portable session below;
+    // older servers can still use the cookie when the browser is able to send
+    // it, and sign-out explicitly revokes that fallback session.
+    credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       email: input.email.trim().toLowerCase(),
