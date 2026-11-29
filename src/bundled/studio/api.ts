@@ -193,6 +193,12 @@ export class StudioClient {
   async agentWorkflows() {
     return (await this.agentWorkflowCatalog()).workflows;
   }
+  async agentGrants() {
+    const body = await this.request<{ grants?: any[] } | any[]>(
+      "/api/agent-grants",
+    );
+    return Array.isArray(body) ? body : (body.grants ?? []);
+  }
   createAgentGrant(input: unknown) {
     return this.request<any>("/api/agent-grants", {
       method: "POST",

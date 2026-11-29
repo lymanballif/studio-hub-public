@@ -1782,7 +1782,13 @@ function Agents({
 
   const loadCatalog = useCallback(async () => {
     try {
-      setCatalog(await client.agentWorkflowCatalog());
+      const workflowCatalog = await client.agentWorkflowCatalog();
+      try {
+        workflowCatalog.grants = await client.agentGrants();
+      } catch {
+        // Workflow discovery still exposes active delegations when full history is unavailable.
+      }
+      setCatalog(workflowCatalog);
       setCatalogError(undefined);
     } catch (error) {
       setCatalogError(error instanceof Error ? error.message : String(error));
@@ -1846,8 +1852,8 @@ function Agents({
                 provider: "openrouter",
                 models: [providerModel],
                 maxCalls: template.id === "planning" ? 12 : 5,
-                maxInputBytes: 65_536,
-                maxOutputTokens: 4_000,
+                maxInputBytes: template.id === "planning" ? 786_432 : 327_680,
+                maxOutputTokens: template.id === "planning" ? 18_000 : 7_500,
               },
             }
           : {}),
@@ -2157,7 +2163,7 @@ function Agents({
                 label: "Delegations",
                 options: activeGrants.map((grant) => ({
                   value: grant.id,
-                  label: grant.name,
+                  label: `${grant.name} — ${state.projects.find((project) => project.id === grant.projectIds?.[0])?.name ?? "Unknown project"}`,
                 })),
               },
             ]}
