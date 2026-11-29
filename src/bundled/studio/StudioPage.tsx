@@ -236,16 +236,22 @@ export function StudioPage({
     setConfig(next);
     writeStudioConfig(next);
   };
+  const actionInFlight = useRef(false);
   const act = async (action: string, payload: Record<string, unknown>) => {
-    if (!load.state) return;
+    if (!load.state || actionInFlight.current) return false;
+    actionInFlight.current = true;
     try {
       await client.action(load.state, action, payload);
       refresh();
+      return true;
     } catch (error) {
       setLoad((current) => ({
         ...current,
         error: error instanceof Error ? error.message : String(error),
       }));
+      return false;
+    } finally {
+      actionInFlight.current = false;
     }
   };
 
@@ -519,7 +525,7 @@ function StudioView(props: {
   runs: any[];
   workflows: any[];
   client: StudioClient;
-  act(action: string, payload: Record<string, unknown>): Promise<void>;
+  act(action: string, payload: Record<string, unknown>): Promise<boolean>;
   refresh(): void;
 }) {
   switch (props.view) {
@@ -773,7 +779,7 @@ function Work({
   act,
 }: {
   state: StudioState;
-  act(action: string, payload: Record<string, unknown>): Promise<void>;
+  act(action: string, payload: Record<string, unknown>): Promise<boolean>;
 }) {
   const [title, setTitle] = useState("");
   const [projectId, setProjectId] = useState(state.projects[0]?.id ?? "");
@@ -1097,66 +1103,281 @@ function Work({
   );
 }
 
-function Projects({ state }: { state: StudioState }) {
+function currencyInput(value: string) {
+  const trimmed = value.trim();
+  if (!trimmed) return { valid: true, cents: null };
+  const amount = Number(trimmed);
+  if (!Number.isFinite(amount) || amount < 0)
+    return { valid: false, cents: null };
+  return { valid: true, cents: Math.round(amount * 100) };
+}
+
+function organizationOptions(state: StudioState) {
+  return state.organizations.map((organization) => ({
+    value: organization.id,
+    label: organization.name,
+  }));
+}
+
+function Projects({
+  state,
+  act,
+}: {
+  state: StudioState;
+  act(action: string, payload: Record<string, unknown>): Promise<boolean>;
+}) {
+  const me = state.currentPersonId;
+  const requester = person(state, me);
+  const canCreateProject =
+    !!requester &&
+    requester.active !== false &&
+    requester.type === "Employee" &&
+    requester?.role === "Partner" &&
+    requester?.financeAccess === true;
+  const canPlanProject = (project: any) =>
+    !!requester &&
+    requester.active !== false &&
+    requester.type !== "Contractor" &&
+    (requester.role === "Partner" ||
+      requester.role === "Operations" ||
+      project.deliveryOwnerId === me);
+  const deliverableProjects = state.projects.filter(
+    (project) =>
+      !project.removedAt &&
+      project.status !== "Completed" &&
+      canPlanProject(project),
+  );
+  const canPlanDelivery = deliverableProjects.length > 0;
+  const [name, setName] = useState("");
+  const [clientId, setClientId] = useState(state.organizations[0]?.id ?? "");
+  const [fee, setFee] = useState("");
+  const [startDate, setStartDate] = useState("");
+  const [forecastDate, setForecastDate] = useState("");
+  const [deliverableTitle, setDeliverableTitle] = useState("");
+  const [deliverableProjectId, setDeliverableProjectId] = useState(
+    state.projects[0]?.id ?? "",
+  );
+  const [deliverableDueDate, setDeliverableDueDate] = useState("");
+  const selectedClientId = state.organizations.some(
+    (organization) => organization.id === clientId,
+  )
+    ? clientId
+    : (state.organizations[0]?.id ?? "");
+  const selectedDeliverableProjectId = deliverableProjects.some(
+    (project) => project.id === deliverableProjectId,
+  )
+    ? deliverableProjectId
+    : (deliverableProjects[0]?.id ?? "");
+  const projectFee = currencyInput(fee);
+  const createProject = async () => {
+    const succeeded = await act("project.create", {
+      billableByDefault: true,
+      name: name.trim(),
+      clientId: selectedClientId,
+      description: "",
+      purpose: "",
+      direction: "",
+      phase: "Kickoff",
+      health: "On track",
+      color: "#bccbab",
+      commercialOwnerId: me,
+      creativeOwnerId: me,
+      deliveryOwnerId: me,
+      memberIds: [me],
+      startDate: startDate || null,
+      agreedDate: null,
+      forecastDate: forecastDate || null,
+      feeCents: projectFee.cents,
+      currency: state.studio.currency,
+      brief: "",
+      links: [],
+    });
+    if (succeeded) {
+      setName("");
+      setFee("");
+      setStartDate("");
+      setForecastDate("");
+    }
+  };
+  const createDeliverable = async () => {
+    const succeeded = await act("deliverable.create", {
+      projectId: selectedDeliverableProjectId,
+      title: deliverableTitle.trim(),
+      description: "",
+      dueDate: deliverableDueDate || null,
+    });
+    if (succeeded) {
+      setDeliverableTitle("");
+      setDeliverableDueDate("");
+    }
+  };
   return (
-    <div className={styles.cardGrid}>
-      {state.projects.map((p) => {
-        const deliverables = state.deliverables.filter(
-          (d) => d.projectId === p.id,
-        );
-        const open = state.assignments.filter(
-          (a) => a.projectId === p.id && a.status !== "Done" && !a.abandoned,
-        );
-        return (
-          <article className={styles.projectCard} key={p.id}>
-            <div className={styles.projectTitle}>
-              <span
-                className={styles.colorDot}
-                style={{ background: p.color }}
-              />
-              <h3>{p.name}</h3>
-              <Badge tone={p.health === "On track" ? "success" : "neutral"}>
-                {p.health}
-              </Badge>
-            </div>
-            <p>
-              {p.description || p.purpose || "No project brief recorded yet."}
-            </p>
-            <div className={styles.metaGrid}>
-              <span>
-                Client{" "}
-                <strong>
-                  {organization(state, p.clientId)?.name ?? "Unknown"}
-                </strong>
-              </span>
-              <span>
-                Fee{" "}
-                <strong>
-                  {money(p.feeCents ?? p.baselineFeeCents, p.currency)}
-                </strong>
-              </span>
-              <span>
-                Due <strong>{shortDate(p.forecastDate ?? p.agreedDate)}</strong>
-              </span>
-              <span>
-                Open work <strong>{open.length}</strong>
-              </span>
-            </div>
-            <div className={styles.progressList}>
-              {deliverables.map((d) => (
-                <div key={d.id}>
-                  <span>{d.title}</span>
-                  <Badge
-                    tone={d.status === "Delivered" ? "success" : "neutral"}
-                  >
-                    {d.status}
-                  </Badge>
-                </div>
-              ))}
-            </div>
-          </article>
-        );
-      })}
+    <div className={styles.stack}>
+      <Section title="Start a project">
+        {!state.organizations.length ? (
+          <EmptyRow text="Create a client in Pipeline before starting a project." />
+        ) : !canCreateProject ? (
+          <EmptyRow text="Project creation requires an active Partner with finance access." />
+        ) : (
+          <div className={styles.captureForm}>
+            <Input
+              aria-label="Project name"
+              value={name}
+              onChange={(event) => setName(event.currentTarget.value)}
+              placeholder="Project name"
+            />
+            <Select
+              label="Client"
+              variant="compact"
+              size="sm"
+              value={selectedClientId}
+              onValueChange={setClientId}
+              groups={[
+                { label: "Clients", options: organizationOptions(state) },
+              ]}
+            />
+            <Input
+              aria-label="Project fee"
+              type="number"
+              min="0"
+              step="0.01"
+              value={fee}
+              onChange={(event) => setFee(event.currentTarget.value)}
+              placeholder={`Fee in ${state.studio.currency} (optional)`}
+            />
+            <Input
+              aria-label="Project start date"
+              type="date"
+              value={startDate}
+              onChange={(event) => setStartDate(event.currentTarget.value)}
+            />
+            <Input
+              aria-label="Project forecast date"
+              type="date"
+              value={forecastDate}
+              onChange={(event) => setForecastDate(event.currentTarget.value)}
+            />
+            <Button
+              variant="prominent"
+              disabled={!name.trim() || !selectedClientId || !projectFee.valid}
+              onClick={() => void createProject()}
+            >
+              Create project
+            </Button>
+          </div>
+        )}
+      </Section>
+      <Section title="Plan a deliverable">
+        {!state.projects.length ? (
+          <EmptyRow text="Create a project before planning deliverables." />
+        ) : !canPlanDelivery ? (
+          <EmptyRow text="No active project is available for deliverable planning; it may be completed, removed, or read-only for you." />
+        ) : (
+          <div className={styles.captureForm}>
+            <Select
+              label="Project"
+              variant="compact"
+              size="sm"
+              value={selectedDeliverableProjectId}
+              onValueChange={setDeliverableProjectId}
+              groups={[
+                {
+                  label: "Projects",
+                  options: deliverableProjects.map((project) => ({
+                    value: project.id,
+                    label: project.name,
+                  })),
+                },
+              ]}
+            />
+            <Input
+              aria-label="Deliverable title"
+              value={deliverableTitle}
+              onChange={(event) =>
+                setDeliverableTitle(event.currentTarget.value)
+              }
+              placeholder="Deliverable title"
+            />
+            <Input
+              aria-label="Deliverable due date"
+              type="date"
+              value={deliverableDueDate}
+              onChange={(event) =>
+                setDeliverableDueDate(event.currentTarget.value)
+              }
+            />
+            <Button
+              variant="prominent"
+              disabled={
+                !deliverableTitle.trim() || !selectedDeliverableProjectId
+              }
+              onClick={() => void createDeliverable()}
+            >
+              Plan deliverable
+            </Button>
+          </div>
+        )}
+      </Section>
+      <div className={styles.cardGrid}>
+        {state.projects.map((p) => {
+          const deliverables = state.deliverables.filter(
+            (d) => d.projectId === p.id,
+          );
+          const open = state.assignments.filter(
+            (a) => a.projectId === p.id && a.status !== "Done" && !a.abandoned,
+          );
+          return (
+            <article className={styles.projectCard} key={p.id}>
+              <div className={styles.projectTitle}>
+                <span
+                  className={styles.colorDot}
+                  style={{ background: p.color }}
+                />
+                <h3>{p.name}</h3>
+                <Badge tone={p.health === "On track" ? "success" : "neutral"}>
+                  {p.health}
+                </Badge>
+              </div>
+              <p>
+                {p.description || p.purpose || "No project brief recorded yet."}
+              </p>
+              <div className={styles.metaGrid}>
+                <span>
+                  Client{" "}
+                  <strong>
+                    {organization(state, p.clientId)?.name ?? "Unknown"}
+                  </strong>
+                </span>
+                <span>
+                  Fee{" "}
+                  <strong>
+                    {money(p.feeCents ?? p.baselineFeeCents, p.currency)}
+                  </strong>
+                </span>
+                <span>
+                  Due{" "}
+                  <strong>{shortDate(p.forecastDate ?? p.agreedDate)}</strong>
+                </span>
+                <span>
+                  Open work <strong>{open.length}</strong>
+                </span>
+              </div>
+              <div className={styles.progressList}>
+                {deliverables.map((d) => (
+                  <div key={d.id}>
+                    <span>{d.title}</span>
+                    <Badge
+                      tone={d.status === "Delivered" ? "success" : "neutral"}
+                    >
+                      {d.status}
+                    </Badge>
+                  </div>
+                ))}
+              </div>
+            </article>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -1197,8 +1418,67 @@ function Pipeline({
   act,
 }: {
   state: StudioState;
-  act(action: string, payload: Record<string, unknown>): Promise<void>;
+  act(action: string, payload: Record<string, unknown>): Promise<boolean>;
 }) {
+  const [organizationName, setOrganizationName] = useState("");
+  const [clientCode, setClientCode] = useState("");
+  const [contactName, setContactName] = useState("");
+  const [contactEmail, setContactEmail] = useState("");
+  const [opportunityName, setOpportunityName] = useState("");
+  const [organizationId, setOrganizationId] = useState(
+    state.organizations[0]?.id ?? "",
+  );
+  const [value, setValue] = useState("");
+  const [nextAction, setNextAction] = useState("");
+  const [nextActionDate, setNextActionDate] = useState("");
+  const selectedOrganizationId = state.organizations.some(
+    (organization) => organization.id === organizationId,
+  )
+    ? organizationId
+    : (state.organizations[0]?.id ?? "");
+  const opportunityValue = currencyInput(value);
+  const normalizedClientCode = clientCode.trim().toUpperCase();
+  const validClientCode =
+    !normalizedClientCode ||
+    (/^[A-Z]{3,4}$/.test(normalizedClientCode) &&
+      !["INT", "SYS"].includes(normalizedClientCode));
+  const createOrganization = async () => {
+    const succeeded = await act("organization.create", {
+      name: organizationName.trim(),
+      ...(normalizedClientCode ? { code: normalizedClientCode } : {}),
+      contactName: contactName.trim(),
+      email: contactEmail.trim(),
+    });
+    if (succeeded) {
+      setOrganizationName("");
+      setClientCode("");
+      setContactName("");
+      setContactEmail("");
+    }
+  };
+  const createOpportunity = async () => {
+    const succeeded = await act("opportunity.create", {
+      name: opportunityName.trim(),
+      organizationId: selectedOrganizationId,
+      ownerId: state.currentPersonId,
+      stage: "Discovery",
+      lifecycle: "Active",
+      ...(opportunityValue.cents === null
+        ? {}
+        : { valueCents: opportunityValue.cents }),
+      currency: state.studio.currency,
+      nextAction: nextAction.trim(),
+      nextActionDate: nextActionDate || null,
+      source: "",
+      description: "",
+    });
+    if (succeeded) {
+      setOpportunityName("");
+      setValue("");
+      setNextAction("");
+      setNextActionDate("");
+    }
+  };
   const visible = state.opportunities.filter(
     (opportunity) => !opportunity.convertedProjectId && !opportunity.closedOn,
   );
@@ -1228,6 +1508,106 @@ function Pipeline({
   );
   return (
     <div className={styles.stack}>
+      <div className={styles.twoColumn}>
+        <Section title="Capture a client">
+          <div className={styles.captureForm}>
+            <Input
+              aria-label="Client organization name"
+              value={organizationName}
+              onChange={(event) =>
+                setOrganizationName(event.currentTarget.value)
+              }
+              placeholder="Client organization"
+            />
+            <Input
+              aria-label="Client code"
+              value={clientCode}
+              onChange={(event) => setClientCode(event.currentTarget.value)}
+              placeholder="Code (optional)"
+            />
+            <Input
+              aria-label="Client contact name"
+              value={contactName}
+              onChange={(event) => setContactName(event.currentTarget.value)}
+              placeholder="Contact name"
+            />
+            <Input
+              aria-label="Client contact email"
+              type="email"
+              value={contactEmail}
+              onChange={(event) => setContactEmail(event.currentTarget.value)}
+              placeholder="Contact email"
+            />
+            <Button
+              variant="prominent"
+              disabled={!organizationName.trim() || !validClientCode}
+              onClick={() => void createOrganization()}
+            >
+              Add client
+            </Button>
+          </div>
+        </Section>
+        <Section title="Capture an opportunity">
+          {state.organizations.length ? (
+            <div className={styles.captureForm}>
+              <Input
+                aria-label="Opportunity name"
+                value={opportunityName}
+                onChange={(event) =>
+                  setOpportunityName(event.currentTarget.value)
+                }
+                placeholder="Opportunity name"
+              />
+              <Select
+                label="Client"
+                variant="compact"
+                size="sm"
+                value={selectedOrganizationId}
+                onValueChange={setOrganizationId}
+                groups={[
+                  { label: "Clients", options: organizationOptions(state) },
+                ]}
+              />
+              <Input
+                aria-label="Opportunity value"
+                type="number"
+                min="0"
+                step="0.01"
+                value={value}
+                onChange={(event) => setValue(event.currentTarget.value)}
+                placeholder={`Value in ${state.studio.currency} (optional)`}
+              />
+              <Input
+                aria-label="Next opportunity action"
+                value={nextAction}
+                onChange={(event) => setNextAction(event.currentTarget.value)}
+                placeholder="Next action"
+              />
+              <Input
+                aria-label="Next opportunity action date"
+                type="date"
+                value={nextActionDate}
+                onChange={(event) =>
+                  setNextActionDate(event.currentTarget.value)
+                }
+              />
+              <Button
+                variant="prominent"
+                disabled={
+                  !opportunityName.trim() ||
+                  !selectedOrganizationId ||
+                  !opportunityValue.valid
+                }
+                onClick={() => void createOpportunity()}
+              >
+                Add opportunity
+              </Button>
+            </div>
+          ) : (
+            <EmptyRow text="Add a client before capturing an opportunity." />
+          )}
+        </Section>
+      </div>
       <div className={styles.statsGrid}>
         <Stat label="Active opportunities" value={active.length} />
         <Stat
@@ -1322,7 +1702,7 @@ function Time({
   act,
 }: {
   state: StudioState;
-  act(action: string, payload: Record<string, unknown>): Promise<void>;
+  act(action: string, payload: Record<string, unknown>): Promise<boolean>;
 }) {
   const me = state.currentPersonId;
   const timer = state.timers.find((t) => t.personId === me);
