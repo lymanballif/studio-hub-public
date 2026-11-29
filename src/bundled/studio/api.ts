@@ -260,37 +260,30 @@ export class StudioClient {
   }
 }
 
-export async function signInForAgentToken(
+export async function signInForStudioSession(
   endpoint: string,
   input: {
     email: string;
     password: string;
-    name?: string;
-    scope?: "read" | "write";
   },
 ) {
-  const response = await fetch(join(endpoint, "/api/auth/agent-token"), {
+  const response = await fetch(join(endpoint, "/api/auth/sign-in/email"), {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      email: input.email,
+      email: input.email.trim().toLowerCase(),
       password: input.password,
-      name: input.name ?? "Studio Hub desktop",
-      scope: input.scope ?? "write",
-      expiresInDays: 90,
     }),
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok)
     throw new StudioError(
-      body.error ?? "Studio sign-in failed.",
+      body.error ?? body.message ?? "Studio sign-in failed.",
       response.status,
       body,
     );
   return body as {
-    token: string;
-    record: any;
     user: { name: string; email: string };
   };
 }

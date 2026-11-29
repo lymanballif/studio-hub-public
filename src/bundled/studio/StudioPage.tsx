@@ -15,7 +15,7 @@ import {
   money,
   readStudioConfig,
   shortDate,
-  signInForAgentToken,
+  signInForStudioSession,
   StudioClient,
   type StudioConfig,
   type StudioSession,
@@ -401,7 +401,7 @@ function Connect({
       <EmptyState
         icon={<SettingsAiIcon size={28} />}
         title="Connect Studio Hub"
-        description="Connect Buzz to the studio control plane. Use a write-capable agent token so people and agents share the same permission-checked command engine."
+        description="Connect Buzz to the studio control plane. Use your studio account for browser-authoritative actions; saved agent tokens remain available for agent integrations."
       />
       <section className={styles.setupCard}>
         <label className={styles.field} htmlFor="studio-endpoint">
@@ -440,14 +440,12 @@ function Connect({
             loading={busy}
             onClick={() =>
               run(async () => {
-                const receipt = await signInForAgentToken(endpoint, {
+                const receipt = await signInForStudioSession(endpoint, {
                   email,
                   password,
-                  scope: "write",
                 });
                 onConfig({
                   endpoint,
-                  token: receipt.token,
                   actorName: receipt.user.name,
                 });
                 onConnected();
