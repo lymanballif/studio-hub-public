@@ -16,6 +16,12 @@ const modelSchema = z
       !model.toLowerCase().split(":").slice(1).includes("online"),
   );
 const evidenceIdSchema = z.string().min(1).max(256);
+// Muse Ember currently requires reasoning; other models keep the prior
+// non-reasoning behavior so small output budgets remain usable.
+const reasoningFor = (model: string) =>
+  model === "meta/muse-ember"
+    ? { effort: "minimal", exclude: true }
+    : { enabled: false };
 const reportSchema = z
   .object({
     summary: z.string().trim().min(1).max(2000),
@@ -146,6 +152,7 @@ const toolCallSchema = z
   .object({
     id: callId,
     type: z.literal("function"),
+    index: z.number().int().nonnegative().optional(),
     function: z
       .object({ name: toolName, arguments: z.string().min(2).max(32_768) })
       .strict(),
@@ -203,7 +210,7 @@ const toolResponseSchema = z.object({
           role: z.literal("assistant"),
           content: z.string().max(16_000).nullable().optional(),
           refusal: z.null().optional(),
-          tool_calls: z.array(toolCallSchema).length(1).optional(),
+          tool_calls: z.array(toolCallSchema).min(1).max(5).optional(),
         }),
       }),
     )
@@ -311,7 +318,7 @@ export function createAgentProvider(
         stream: false,
         max_tokens: value.maxOutputTokens,
         temperature: 0.2,
-        reasoning: { enabled: false },
+        reasoning: reasoningFor(value.model),
         provider: {
           require_parameters: true,
           allow_fallbacks: false,
@@ -547,7 +554,7 @@ export function createAgentProvider(
         stream: false,
         max_tokens: value.maxOutputTokens,
         temperature: 0.2,
-        reasoning: { enabled: false },
+        reasoning: reasoningFor(value.model),
         provider: {
           require_parameters: true,
           allow_fallbacks: false,
@@ -556,7 +563,6 @@ export function createAgentProvider(
         },
         tools: value.tools,
         tool_choice: "auto",
-        parallel_tool_calls: false,
         messages: [
           {
             role: "system",
@@ -670,7 +676,11 @@ export function createAgentProvider(
       );
       const choice = envelope.choices[0]!,
         message = choice.message,
-        call = message.tool_calls?.[0];
+        // Endpoints without a parallel-call switch can still return a batch.
+        // Execute only the first; later turns can replan the rest sequentially.
+        call = [...(message.tool_calls ?? [])].sort(
+          (a, b) => (a.index ?? 0) - (b.index ?? 0),
+        )[0];
       if (choice.finish_reason === "tool_calls") {
         if (
           !call ||
