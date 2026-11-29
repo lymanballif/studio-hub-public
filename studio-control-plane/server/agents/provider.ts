@@ -16,6 +16,12 @@ const modelSchema = z
       !model.toLowerCase().split(":").slice(1).includes("online"),
   );
 const evidenceIdSchema = z.string().min(1).max(256);
+// Muse Ember currently requires reasoning; other models keep the prior
+// non-reasoning behavior so small output budgets remain usable.
+const reasoningFor = (model: string) =>
+  model === "meta/muse-ember"
+    ? { effort: "minimal", exclude: true }
+    : { enabled: false };
 const reportSchema = z
   .object({
     summary: z.string().trim().min(1).max(2000),
@@ -312,9 +318,7 @@ export function createAgentProvider(
         stream: false,
         max_tokens: value.maxOutputTokens,
         temperature: 0.2,
-        // Some OpenRouter endpoints require reasoning; use the least verbose
-        // form rather than exposing chain-of-thought in provider responses.
-        reasoning: { effort: "minimal", exclude: true },
+        reasoning: reasoningFor(value.model),
         provider: {
           require_parameters: true,
           allow_fallbacks: false,
@@ -550,9 +554,7 @@ export function createAgentProvider(
         stream: false,
         max_tokens: value.maxOutputTokens,
         temperature: 0.2,
-        // Some OpenRouter endpoints require reasoning; use the least verbose
-        // form rather than exposing chain-of-thought in provider responses.
-        reasoning: { effort: "minimal", exclude: true },
+        reasoning: reasoningFor(value.model),
         provider: {
           require_parameters: true,
           allow_fallbacks: false,
