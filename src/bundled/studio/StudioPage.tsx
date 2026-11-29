@@ -446,6 +446,7 @@ function Connect({
                 });
                 onConfig({
                   endpoint,
+                  sessionToken: receipt.token,
                   actorName: receipt.user.name,
                 });
                 onConnected();
@@ -2443,7 +2444,11 @@ function ConnectionSettings({
             <strong>{client.config.endpoint}</strong>
             <span>
               {client.config.actorName ??
-                (client.config.token ? "Token-connected" : "Cookie-connected")}
+                (client.config.token
+                  ? "Token-connected"
+                  : client.config.sessionToken
+                    ? "Session-connected"
+                    : "Cookie-connected")}
             </span>
           </div>
           <Badge tone="success">Connected</Badge>
@@ -2453,8 +2458,11 @@ function ConnectionSettings({
           <Button
             variant="destructive"
             onClick={() => {
-              clearStudioConfig();
-              window.location.reload();
+              void (async () => {
+                await client.signOut().catch(() => undefined);
+                clearStudioConfig();
+                window.location.reload();
+              })();
             }}
           >
             Disconnect

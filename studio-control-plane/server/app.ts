@@ -304,7 +304,7 @@ export function createApp(options: AppOptions = {}) {
       res.setHeader("Vary", "Origin");
       res.setHeader(
         "Access-Control-Allow-Headers",
-        "Authorization,Content-Type,X-Buzz-Identity,X-Helm-Response-Mode,X-Helm-Delegation",
+        "Authorization,Content-Type,X-Buzz-Identity,X-Studio-Session,X-Helm-Response-Mode,X-Helm-Delegation",
       );
       res.setHeader(
         "Access-Control-Allow-Methods",

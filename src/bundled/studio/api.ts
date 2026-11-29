@@ -2,6 +2,7 @@
 export type StudioConfig = {
   endpoint: string;
   token?: string | undefined;
+  sessionToken?: string | undefined;
   actorName?: string | undefined;
 };
 
@@ -130,6 +131,8 @@ export class StudioClient {
       headers.set("Content-Type", "application/json");
     if (this.config.token)
       headers.set("Authorization", `Bearer ${this.config.token}`);
+    if (this.config.sessionToken)
+      headers.set("X-Studio-Session", this.config.sessionToken);
     if (this.auth) {
       const url = join(this.config.endpoint, path);
       const method = (init.method ?? "GET").toUpperCase();
@@ -165,6 +168,12 @@ export class StudioClient {
 
   session() {
     return this.request<StudioSession>("/api/session");
+  }
+  signOut() {
+    return this.request<{ status?: boolean }>("/api/auth/session/sign-out", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
   }
   state() {
     return this.request<StudioState>("/api/state");
@@ -269,7 +278,11 @@ export async function signInForStudioSession(
 ) {
   const response = await fetch(join(endpoint, "/api/auth/sign-in/email"), {
     method: "POST",
-    credentials: "include",
+    // The portable session is returned explicitly. Do not store the response
+    // cookie: desktop and hosted deployments are often cross-site, while the
+    // custom session header below remains browser-authoritative rather than an
+    // agent bearer token.
+    credentials: "omit",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       email: input.email.trim().toLowerCase(),
@@ -284,6 +297,7 @@ export async function signInForStudioSession(
       body,
     );
   return body as {
+    token: string;
     user: { name: string; email: string };
   };
 }
