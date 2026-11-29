@@ -24,6 +24,7 @@ import {
 } from "./api";
 import { Badge } from "../../shared/design-system/ui/Badge";
 import { Button } from "../../shared/design-system/ui/Button";
+import { Checkbox } from "../../shared/design-system/ui/Checkbox";
 import { CountBadge } from "../../shared/design-system/ui/CountBadge";
 import { EmptyState } from "../../shared/design-system/ui/EmptyState";
 import { FullPageSurface } from "../../shared/design-system/ui/FullPageSurface";
@@ -1708,6 +1709,13 @@ function Time({
   const timer = state.timers.find((t) => t.personId === me);
   const [projectId, setProjectId] = useState(state.projects[0]?.id ?? "");
   const [note, setNote] = useState("");
+  const [manualProjectId, setManualProjectId] = useState(
+    state.projects[0]?.id ?? "internal",
+  );
+  const [manualDate, setManualDate] = useState(state.studio.today);
+  const [manualHours, setManualHours] = useState("");
+  const [manualNote, setManualNote] = useState("");
+  const [manualBillable, setManualBillable] = useState(true);
   const entries = state.timeEntries
     .filter((e) => e.personId === me)
     .slice(-12)
@@ -1734,6 +1742,38 @@ function Time({
   const projectBreakdown = [...projectHours.entries()].sort(
     (a, b) => b[1] - a[1],
   );
+  const manualProjectOptions = [
+    ...(person(state, me)?.type === "Contractor"
+      ? []
+      : [{ value: "internal", label: "Internal" }]),
+    ...state.projects
+      .filter((item) => !item.removedAt)
+      .map((item) => ({ value: item.id, label: item.name })),
+  ];
+  const selectedManualProjectId = manualProjectOptions.some(
+    (option) => option.value === manualProjectId,
+  )
+    ? manualProjectId
+    : (manualProjectOptions[0]?.value ?? "");
+  const manualHourCount = Number(manualHours);
+  const validManualHours =
+    Number.isFinite(manualHourCount) &&
+    manualHourCount > 0 &&
+    manualHourCount <= 24;
+  const logTime = async () => {
+    const succeeded = await act("time.create", {
+      projectId:
+        selectedManualProjectId === "internal" ? null : selectedManualProjectId,
+      date: manualDate,
+      hours: manualHourCount,
+      note: manualNote.trim(),
+      billable: selectedManualProjectId === "internal" ? false : manualBillable,
+    });
+    if (succeeded) {
+      setManualHours("");
+      setManualNote("");
+    }
+  };
   return (
     <div className={styles.stack}>
       <div className={styles.statsGrid}>
@@ -1815,13 +1855,66 @@ function Time({
                   note,
                   billable:
                     project(state, projectId)?.billableByDefault !== false,
-                  timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+                  timezone: state.studio.timezone,
                 })
               }
             >
               Start timer
             </Button>
           </div>
+        )}
+      </Section>
+      <Section title="Log time">
+        {manualProjectOptions.length ? (
+          <div className={styles.captureForm}>
+            <Select
+              label="Project"
+              variant="compact"
+              size="sm"
+              value={selectedManualProjectId}
+              onValueChange={setManualProjectId}
+              groups={[{ label: "Time", options: manualProjectOptions }]}
+            />
+            <Input
+              aria-label="Time entry date"
+              type="date"
+              value={manualDate}
+              onChange={(event) => setManualDate(event.currentTarget.value)}
+            />
+            <Input
+              aria-label="Hours worked"
+              type="number"
+              min="0"
+              max="24"
+              step="0.25"
+              value={manualHours}
+              onChange={(event) => setManualHours(event.currentTarget.value)}
+              placeholder="Hours"
+            />
+            <Input
+              aria-label="Time entry note"
+              value={manualNote}
+              onChange={(event) => setManualNote(event.currentTarget.value)}
+              placeholder="Note"
+            />
+            <Checkbox
+              size="sm"
+              label="Billable"
+              checked={manualBillable}
+              onCheckedChange={(checked) => setManualBillable(checked === true)}
+            />
+            <Button
+              variant="prominent"
+              disabled={
+                !selectedManualProjectId || !manualDate || !validManualHours
+              }
+              onClick={() => void logTime()}
+            >
+              Log time
+            </Button>
+          </div>
+        ) : (
+          <EmptyRow text="No project is available for time capture." />
         )}
       </Section>
       <Section title="Time by project">
@@ -1860,7 +1953,13 @@ function Time({
   );
 }
 
-function Finance({ state }: { state: StudioState }) {
+function Finance({
+  state,
+  act,
+}: {
+  state: StudioState;
+  act(action: string, payload: Record<string, unknown>): Promise<boolean>;
+}) {
   const invoices = state.invoices.filter(
     (invoice) => invoice.status !== "Void",
   );
@@ -1872,6 +1971,21 @@ function Finance({ state }: { state: StudioState }) {
     requester?.type === "Employee" &&
     requester?.role === "Partner" &&
     requester?.financeAccess === true;
+  const [invoiceProjectId, setInvoiceProjectId] = useState(
+    state.projects[0]?.id ?? "",
+  );
+  const [invoiceNumber, setInvoiceNumber] = useState("");
+  const [invoiceAmount, setInvoiceAmount] = useState("");
+  const [invoiceIssueDate, setInvoiceIssueDate] = useState(state.studio.today);
+  const [invoiceDueDate, setInvoiceDueDate] = useState("");
+  const [invoiceSource, setInvoiceSource] = useState("");
+  const [issueInvoiceId, setIssueInvoiceId] = useState("");
+  const [issueEvidence, setIssueEvidence] = useState("");
+  const [paymentInvoiceId, setPaymentInvoiceId] = useState("");
+  const [paymentAmount, setPaymentAmount] = useState("");
+  const [paymentDate, setPaymentDate] = useState(state.studio.today);
+  const [paymentReference, setPaymentReference] = useState("");
+  const [paymentEvidence, setPaymentEvidence] = useState("");
   if (!financeAllowed)
     return (
       <div className={styles.stack}>
@@ -1930,6 +2044,67 @@ function Finance({ state }: { state: StudioState }) {
     fallbackCurrency,
   );
   const reversedCount = payments.length - activePayments.length;
+  const invoiceProjects = state.projects.filter((item) => !item.removedAt);
+  const selectedInvoiceProjectId = invoiceProjects.some(
+    (item) => item.id === invoiceProjectId,
+  )
+    ? invoiceProjectId
+    : (invoiceProjects[0]?.id ?? "");
+  const selectedInvoiceProject = invoiceProjects.find(
+    (item) => item.id === selectedInvoiceProjectId,
+  );
+  const invoiceValue = currencyInput(invoiceAmount);
+  const createInvoice = async () => {
+    const succeeded = await act("invoice.create", {
+      projectId: selectedInvoiceProjectId,
+      number: invoiceNumber.trim(),
+      amountCents: invoiceValue.cents,
+      issueDate: invoiceIssueDate,
+      dueDate: invoiceDueDate,
+      source: invoiceSource.trim(),
+    });
+    if (succeeded) {
+      setInvoiceNumber("");
+      setInvoiceAmount("");
+      setInvoiceDueDate("");
+      setInvoiceSource("");
+    }
+  };
+  const selectedIssueInvoiceId = draftInvoices.some(
+    (invoice) => invoice.id === issueInvoiceId,
+  )
+    ? issueInvoiceId
+    : (draftInvoices[0]?.id ?? "");
+  const issueInvoice = async () => {
+    const succeeded = await act("invoice.issue", {
+      id: selectedIssueInvoiceId,
+      evidence: issueEvidence.trim(),
+    });
+    if (succeeded) setIssueEvidence("");
+  };
+  const payableInvoices = issued.filter(
+    (invoice) => invoice.amountCents - (invoice.paidCents ?? 0) > 0,
+  );
+  const selectedPaymentInvoiceId = payableInvoices.some(
+    (invoice) => invoice.id === paymentInvoiceId,
+  )
+    ? paymentInvoiceId
+    : (payableInvoices[0]?.id ?? "");
+  const paymentValue = currencyInput(paymentAmount);
+  const recordPayment = async () => {
+    const succeeded = await act("invoice.payment", {
+      id: selectedPaymentInvoiceId,
+      amountCents: paymentValue.cents,
+      date: paymentDate,
+      reference: paymentReference.trim(),
+      evidence: paymentEvidence.trim(),
+    });
+    if (succeeded) {
+      setPaymentAmount("");
+      setPaymentReference("");
+      setPaymentEvidence("");
+    }
+  };
   return (
     <div className={styles.stack}>
       <div className={styles.statsGrid}>
@@ -1967,6 +2142,200 @@ function Finance({ state }: { state: StudioState }) {
             .join(" · ")}
         />
       </div>
+      <div className={styles.twoColumn}>
+        <Section title="Record invoice draft">
+          {invoiceProjects.length ? (
+            <div className={styles.captureForm}>
+              <Select
+                label="Project"
+                variant="compact"
+                size="sm"
+                value={selectedInvoiceProjectId}
+                onValueChange={setInvoiceProjectId}
+                groups={[
+                  {
+                    label: "Projects",
+                    options: invoiceProjects.map((item) => ({
+                      value: item.id,
+                      label: item.name,
+                    })),
+                  },
+                ]}
+              />
+              <Input
+                aria-label="Invoice number"
+                value={invoiceNumber}
+                onChange={(event) =>
+                  setInvoiceNumber(event.currentTarget.value)
+                }
+                placeholder="Invoice number"
+              />
+              <Input
+                aria-label="Invoice amount"
+                type="number"
+                min="0"
+                step="0.01"
+                value={invoiceAmount}
+                onChange={(event) =>
+                  setInvoiceAmount(event.currentTarget.value)
+                }
+                placeholder={`Amount in ${selectedInvoiceProject?.currency ?? state.studio.currency}`}
+              />
+              <Input
+                aria-label="Invoice issue date"
+                type="date"
+                value={invoiceIssueDate}
+                onChange={(event) =>
+                  setInvoiceIssueDate(event.currentTarget.value)
+                }
+              />
+              <Input
+                aria-label="Invoice due date"
+                type="date"
+                value={invoiceDueDate}
+                onChange={(event) =>
+                  setInvoiceDueDate(event.currentTarget.value)
+                }
+              />
+              <Input
+                aria-label="Invoice source evidence"
+                value={invoiceSource}
+                onChange={(event) =>
+                  setInvoiceSource(event.currentTarget.value)
+                }
+                placeholder="Accounting reference"
+              />
+              <Button
+                variant="prominent"
+                disabled={
+                  !selectedInvoiceProjectId ||
+                  !invoiceNumber.trim() ||
+                  invoiceValue.cents === null ||
+                  !invoiceValue.valid ||
+                  invoiceValue.cents <= 0 ||
+                  !invoiceIssueDate ||
+                  !invoiceDueDate ||
+                  !invoiceSource.trim()
+                }
+                onClick={() => void createInvoice()}
+              >
+                Record draft
+              </Button>
+            </div>
+          ) : (
+            <EmptyRow text="Create a project before recording invoices." />
+          )}
+        </Section>
+        <Section title="Record external issue">
+          {draftInvoices.length ? (
+            <div className={styles.captureForm}>
+              <Select
+                label="Draft invoice"
+                variant="compact"
+                size="sm"
+                value={selectedIssueInvoiceId}
+                onValueChange={setIssueInvoiceId}
+                groups={[
+                  {
+                    label: "Drafts",
+                    options: draftInvoices.map((invoice) => ({
+                      value: invoice.id,
+                      label: `${invoice.number} · ${money(invoice.amountCents, invoiceCurrency(invoice))}`,
+                    })),
+                  },
+                ]}
+              />
+              <Input
+                aria-label="Invoice issue evidence"
+                value={issueEvidence}
+                onChange={(event) =>
+                  setIssueEvidence(event.currentTarget.value)
+                }
+                placeholder="External invoice evidence"
+              />
+              <Button
+                variant="prominent"
+                disabled={!selectedIssueInvoiceId || !issueEvidence.trim()}
+                onClick={() => void issueInvoice()}
+              >
+                Record issue
+              </Button>
+            </div>
+          ) : (
+            <EmptyRow text="No draft invoices waiting for external issue evidence." />
+          )}
+        </Section>
+      </div>
+      <Section title="Record payment">
+        {payableInvoices.length ? (
+          <div className={styles.captureForm}>
+            <Select
+              label="Issued invoice"
+              variant="compact"
+              size="sm"
+              value={selectedPaymentInvoiceId}
+              onValueChange={setPaymentInvoiceId}
+              groups={[
+                {
+                  label: "Invoices",
+                  options: payableInvoices.map((invoice) => ({
+                    value: invoice.id,
+                    label: `${invoice.number} · ${money(invoice.amountCents - (invoice.paidCents ?? 0), invoiceCurrency(invoice))} remaining`,
+                  })),
+                },
+              ]}
+            />
+            <Input
+              aria-label="Payment amount"
+              type="number"
+              min="0"
+              step="0.01"
+              value={paymentAmount}
+              onChange={(event) => setPaymentAmount(event.currentTarget.value)}
+              placeholder="Payment amount"
+            />
+            <Input
+              aria-label="Payment date"
+              type="date"
+              value={paymentDate}
+              onChange={(event) => setPaymentDate(event.currentTarget.value)}
+            />
+            <Input
+              aria-label="Payment reference"
+              value={paymentReference}
+              onChange={(event) =>
+                setPaymentReference(event.currentTarget.value)
+              }
+              placeholder="Payment reference"
+            />
+            <Input
+              aria-label="Payment evidence"
+              value={paymentEvidence}
+              onChange={(event) =>
+                setPaymentEvidence(event.currentTarget.value)
+              }
+              placeholder="Receipt evidence"
+            />
+            <Button
+              variant="prominent"
+              disabled={
+                !selectedPaymentInvoiceId ||
+                paymentValue.cents === null ||
+                !paymentValue.valid ||
+                paymentValue.cents <= 0 ||
+                !paymentDate ||
+                !paymentReference.trim() ||
+                !paymentEvidence.trim()
+              }
+              onClick={() => void recordPayment()}
+            >
+              Record payment
+            </Button>
+          </div>
+        ) : (
+          <EmptyRow text="No issued invoice has an open balance." />
+        )}
+      </Section>
       <Section title="Invoices">
         {invoices.map((invoice) => {
           const remaining = Math.max(
